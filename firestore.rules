@@ -194,10 +194,10 @@ service cloud.firestore {
         && data.customerName.size() <= 80
         && data.quantities is map
         && data.quantities.size() >= 1
-        && data.quantities.size() <= 67
+        && data.quantities.size() <= 2
         && data.totalCount is int
         && data.totalCount >= 1
-        && data.totalCount <= 200
+        && data.totalCount <= 2
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }

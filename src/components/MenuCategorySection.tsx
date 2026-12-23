@@ -5,6 +5,7 @@ import { MenuItemRow } from './MenuItemRow';
 interface MenuCategorySectionProps {
   category: MenuCategory;
   quantities: OrderQuantities;
+  remainingSlots: number;
   onChangeQuantity: (itemId: string, nextQty: number) => void;
 }
 
@@ -30,6 +31,7 @@ function groupCategoryItems(items: MenuItem[]): GroupedBlock[] {
 export function MenuCategorySection({
   category,
   quantities,
+  remainingSlots,
   onChangeQuantity,
 }: MenuCategorySectionProps) {
   const isHealthy = category.accent === 'healthy';
@@ -75,6 +77,7 @@ export function MenuCategorySection({
                 key={item.id}
                 item={item}
                 quantity={quantities[item.id] ?? 0}
+                remainingSlots={remainingSlots}
                 isHealthy={isHealthy}
                 onChangeQuantity={onChangeQuantity}
               />
@@ -92,6 +95,7 @@ export function MenuCategorySection({
                     key={item.id}
                     item={item}
                     quantity={quantities[item.id] ?? 0}
+                    remainingSlots={remainingSlots}
                     isHealthy={isHealthy}
                     onChangeQuantity={onChangeQuantity}
                   />

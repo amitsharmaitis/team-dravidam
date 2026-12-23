@@ -1,10 +1,11 @@
 import { Minus, Plus } from 'lucide-react';
 import type { MenuItem } from '../data/menu';
-import { formatCurrency, MAX_ITEM_QTY } from '../utils/order';
+import { formatCurrency, MAX_ORDER_TOTAL_COUNT } from '../utils/order';
 
 interface MenuItemRowProps {
   item: MenuItem;
   quantity: number;
+  remainingSlots: number;
   isHealthy: boolean;
   onChangeQuantity: (itemId: string, nextQty: number) => void;
 }
@@ -12,10 +13,13 @@ interface MenuItemRowProps {
 export function MenuItemRow({
   item,
   quantity,
+  remainingSlots,
   isHealthy,
   onChangeQuantity,
 }: MenuItemRowProps) {
   const isSelected = quantity > 0;
+  const maxForThisItem = Math.min(MAX_ORDER_TOTAL_COUNT, quantity + remainingSlots);
+  const canIncrease = remainingSlots > 0 && quantity < MAX_ORDER_TOTAL_COUNT;
 
   const handleInputChange = (raw: string) => {
     if (raw === '') {
@@ -24,7 +28,7 @@ export function MenuItemRow({
     }
     const parsed = parseInt(raw, 10);
     if (!Number.isNaN(parsed)) {
-      onChangeQuantity(item.id, Math.max(0, Math.min(MAX_ITEM_QTY, parsed)));
+      onChangeQuantity(item.id, Math.max(0, Math.min(maxForThisItem, parsed)));
     }
   };
 
@@ -66,7 +70,7 @@ export function MenuItemRow({
           type="number"
           inputMode="numeric"
           min={0}
-          max={MAX_ITEM_QTY}
+          max={maxForThisItem}
           value={quantity}
           onChange={(e) => handleInputChange(e.target.value)}
           aria-label={`${item.name} quantity`}
@@ -82,8 +86,9 @@ export function MenuItemRow({
         <button
           type="button"
           onClick={() => onChangeQuantity(item.id, quantity + 1)}
-          disabled={quantity >= MAX_ITEM_QTY}
+          disabled={!canIncrease}
           aria-label={`Increase ${item.name}`}
+          title={!canIncrease ? `Maximum ${MAX_ORDER_TOTAL_COUNT} items per person` : undefined}
           className="flex h-10 w-10 items-center justify-center rounded-r-md border border-border-warm bg-white text-espresso transition-colors hover:bg-parchment disabled:cursor-not-allowed disabled:opacity-35 focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-roast"
         >
           <Plus className="h-4 w-4" aria-hidden="true" />

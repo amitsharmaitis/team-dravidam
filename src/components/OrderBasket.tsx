@@ -1,5 +1,5 @@
 import { AlertCircle, Trash2 } from 'lucide-react';
-import { type SummaryRow } from '../utils/order';
+import { MAX_ORDER_TOTAL_COUNT, type SummaryRow } from '../utils/order';
 
 interface OrderBasketProps {
   customerName: string;
@@ -95,8 +95,22 @@ export function OrderBasket({
         <div className="border-t border-border-warm pt-3 text-sm">
           <div className="flex items-center justify-between text-espresso">
             <span className="font-medium">Total items</span>
-            <span className="font-semibold tabular-nums">{totalCount}</span>
+            <span className="font-semibold tabular-nums">
+              {totalCount} / {MAX_ORDER_TOTAL_COUNT}
+            </span>
           </div>
+          {totalCount === MAX_ORDER_TOTAL_COUNT && (
+            <p className="mt-1.5 text-xs text-umber">
+              Maximum {MAX_ORDER_TOTAL_COUNT} items per person reached.
+            </p>
+          )}
+          {totalCount > MAX_ORDER_TOTAL_COUNT && (
+            <p className="mt-1.5 text-xs font-medium text-red-700">
+              Remove {totalCount - MAX_ORDER_TOTAL_COUNT} item
+              {totalCount - MAX_ORDER_TOTAL_COUNT === 1 ? '' : 's'} to stay within the limit of{' '}
+              {MAX_ORDER_TOTAL_COUNT}.
+            </p>
+          )}
         </div>
 
         {(nameError || itemsError) && (

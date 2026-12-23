@@ -151,6 +151,7 @@ export default function App() {
     () => calculateTotalCount(draft.quantities),
     [draft.quantities]
   );
+  const remainingSlots = Math.max(0, MAX_ORDER_TOTAL_COUNT - totalCount);
   const selectedRows = useMemo(
     () => buildSummaryRows(draft.quantities, ALL_MENU_ITEMS),
     [draft.quantities]
@@ -170,7 +171,7 @@ export default function App() {
       return {
         valid: false,
         nameError: base.nameError,
-        itemsError: `Please keep your order at ${MAX_ORDER_TOTAL_COUNT} items or fewer.`,
+        itemsError: `Maximum ${MAX_ORDER_TOTAL_COUNT} items allowed per person.`,
       };
     }
     if (base.itemsError && isEditing) {
@@ -203,7 +204,7 @@ export default function App() {
   const handleQuantityChange = (itemId: string, nextQty: number) => {
     setDraft((prev) => ({
       ...prev,
-      quantities: setItemQuantity(prev.quantities, itemId, nextQty),
+      quantities: setItemQuantity(prev.quantities, itemId, nextQty, MAX_ORDER_TOTAL_COUNT),
     }));
   };
 
@@ -442,10 +443,10 @@ export default function App() {
                   </h1>
                   <p className="mt-2 text-[15px] leading-relaxed text-umber">
                     {editingOtherOrder
-                      ? 'Adjust quantities below and click Save changes to update this order on the server.'
+                      ? `Adjust quantities (up to ${MAX_ORDER_TOTAL_COUNT} items) and click Save changes to update this order.`
                       : isEditing
-                        ? 'Update the name or quantities below and save your changes.'
-                        : 'Enter your name, pick your dishes, and submit directly to the shared team list.'}
+                        ? `Update the name or quantities below (max ${MAX_ORDER_TOTAL_COUNT} items) and save your changes.`
+                        : `Enter your name and pick up to ${MAX_ORDER_TOTAL_COUNT} items for the shared team list.`}
                   </p>
                 </div>
 
@@ -645,6 +646,7 @@ export default function App() {
                       key={category.id}
                       category={category}
                       quantities={draft.quantities}
+                      remainingSlots={remainingSlots}
                       onChangeQuantity={handleQuantityChange}
                     />
                   ))
@@ -674,10 +676,12 @@ export default function App() {
             <div className="no-print fixed inset-x-0 bottom-0 z-20 flex h-14 items-center justify-between gap-3 border-t border-border-warm bg-cream/95 px-4 backdrop-blur-sm lg:hidden">
               <div className="min-w-0">
                 <p className="text-sm font-semibold text-espresso tabular-nums whitespace-nowrap">
-                  {totalCount === 1 ? '1 item' : `${totalCount} items`}
+                  {totalCount} / {MAX_ORDER_TOTAL_COUNT} items
                 </p>
                 <p className="text-xs text-umber truncate">
-                  {draft.customerName.trim() || 'Enter your name'}
+                  {totalCount >= MAX_ORDER_TOTAL_COUNT
+                    ? `Limit reached (${MAX_ORDER_TOTAL_COUNT} max)`
+                    : draft.customerName.trim() || 'Enter your name'}
                 </p>
               </div>
               <div className="flex items-center gap-2 shrink-0">

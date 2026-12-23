@@ -17,6 +17,7 @@ import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   calculateTotalCount,
   clampCustomerName,
+  MAX_ORDER_TOTAL_COUNT,
   nameToOrderId,
   sanitizeQuantity,
   type OrderQuantities,
@@ -25,7 +26,7 @@ import {
 const VALID_ITEM_IDS = new Set(ALL_MENU_ITEMS.map((item) => item.id));
 const TEAM_ORDERS_COLLECTION = 'team_orders';
 const MAX_TEAM_ORDERS_FETCH = 200;
-export const MAX_ORDER_TOTAL_COUNT = 200;
+export { MAX_ORDER_TOTAL_COUNT };
 
 export interface StoredTeamOrder {
   id: string;
@@ -95,7 +96,7 @@ function validatePayload(customerName: string, quantities: OrderQuantities) {
   }
   if (totalCount > MAX_ORDER_TOTAL_COUNT) {
     throw new Error(
-      `Please keep your order at ${MAX_ORDER_TOTAL_COUNT} items or fewer.`
+      `Maximum ${MAX_ORDER_TOTAL_COUNT} items allowed per person.`
     );
   }
   return { cleanName, cleanQuantities, totalCount };

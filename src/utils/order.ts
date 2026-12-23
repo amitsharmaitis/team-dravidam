@@ -23,6 +23,7 @@ export interface OrderValidationResult {
 
 export const STORAGE_KEY = 'dravidam_team_party_order_v1';
 export const MAX_ITEM_QTY = 99;
+export const MAX_ORDER_TOTAL_COUNT = 2;
 export const CUSTOMER_NAME_MAX_LENGTH = 80;
 
 export function clampCustomerName(name: string): string {
@@ -39,9 +40,16 @@ export function sanitizeQuantity(value: number): number {
 export function setItemQuantity(
   quantities: OrderQuantities,
   itemId: string,
-  nextQty: number
+  nextQty: number,
+  maxTotal?: number
 ): OrderQuantities {
-  const sanitized = sanitizeQuantity(nextQty);
+  let sanitized = sanitizeQuantity(nextQty);
+  if (maxTotal !== undefined && sanitized > 0) {
+    const currentItemQty = sanitizeQuantity(quantities[itemId] ?? 0);
+    const otherTotal = calculateTotalCount(quantities) - currentItemQty;
+    const allowedForItem = Math.max(0, Math.floor(maxTotal) - otherTotal);
+    sanitized = Math.min(sanitized, allowedForItem);
+  }
   if (sanitized === 0) {
     if (!(itemId in quantities)) {
       return quantities;
