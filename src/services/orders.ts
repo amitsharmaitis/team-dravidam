@@ -2,7 +2,8 @@ import {
   collection,
   deleteDoc,
   doc,
-  getDoc,
+  getDocFromServer,
+  getDocsFromServer,
   limit,
   onSnapshot,
   query,
@@ -64,6 +65,21 @@ function timestampToMs(value: unknown): number {
   return Date.now();
 }
 
+function mapDocToOrder(id: string, data: Record<string, unknown>): StoredTeamOrder {
+  const quantities = toSanitizedQuantities(data.quantities);
+  const computedTotal = calculateTotalCount(quantities);
+  const createdAtMs = timestampToMs(data.createdAt);
+  const updatedAtMs = data.updatedAt ? timestampToMs(data.updatedAt) : createdAtMs;
+  return {
+    id,
+    customerName: typeof data.customerName === 'string' ? data.customerName : 'Guest',
+    quantities,
+    totalCount: computedTotal,
+    createdAtMs,
+    updatedAtMs,
+  };
+}
+
 function validatePayload(customerName: string, quantities: OrderQuantities) {
   const cleanName = clampCustomerName(customerName);
   const cleanQuantities = toSanitizedQuantities(quantities);
@@ -73,7 +89,9 @@ function validatePayload(customerName: string, quantities: OrderQuantities) {
     throw new Error('Please enter your name before submitting.');
   }
   if (totalCount <= 0 || Object.keys(cleanQuantities).length === 0) {
-    throw new Error('Please select at least one item before submitting.');
+    throw new Error(
+      'Please select at least one item. To remove the whole order, use Delete on Team Total.'
+    );
   }
   if (totalCount > MAX_ORDER_TOTAL_COUNT) {
     throw new Error(
@@ -81,6 +99,23 @@ function validatePayload(customerName: string, quantities: OrderQuantities) {
     );
   }
   return { cleanName, cleanQuantities, totalCount };
+}
+
+export async function fetchTeamOrdersFromServer(): Promise<StoredTeamOrder[]> {
+  const q = query(
+    collection(db, TEAM_ORDERS_COLLECTION),
+    limit(MAX_TEAM_ORDERS_FETCH)
+  );
+  try {
+    const snapshot = await getDocsFromServer(q);
+    const orders = snapshot.docs.map((docSnap) =>
+      mapDocToOrder(docSnap.id, docSnap.data())
+    );
+    orders.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+    return orders;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, TEAM_ORDERS_COLLECTION);
+  }
 }
 
 export async function saveOrderByName(params: {
@@ -97,7 +132,7 @@ export async function saveOrderByName(params: {
   const docRef = doc(db, TEAM_ORDERS_COLLECTION, targetId);
 
   try {
-    const existingSnap = await getDoc(docRef);
+    const existingSnap = await getDocFromServer(docRef);
     if (existingSnap.exists()) {
       await updateDoc(docRef, {
         customerName: cleanName,
@@ -114,6 +149,11 @@ export async function saveOrderByName(params: {
         updatedAt: serverTimestamp(),
       });
     }
+    // Confirm the committed state straight from the server
+    const verifiedSnap = await getDocFromServer(docRef);
+    if (!verifiedSnap.exists()) {
+      throw new Error('Could not verify your saved order on the server. Please try again.');
+    }
     return targetId;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, targetPath);
@@ -121,9 +161,20 @@ export async function saveOrderByName(params: {
 }
 
 export async function deleteTeamOrder(orderId: string): Promise<void> {
-  const targetPath = `${TEAM_ORDERS_COLLECTION}/${orderId}`;
+  const cleanId = orderId.trim();
+  const targetPath = `${TEAM_ORDERS_COLLECTION}/${cleanId}`;
+  const docRef = doc(db, TEAM_ORDERS_COLLECTION, cleanId);
   try {
-    await deleteDoc(doc(db, TEAM_ORDERS_COLLECTION, orderId));
+    await deleteDoc(docRef);
+    // Double-check against the server so a failed/stale delete never looks successful
+    let check = await getDocFromServer(docRef);
+    if (check.exists()) {
+      await deleteDoc(docRef);
+      check = await getDocFromServer(docRef);
+      if (check.exists()) {
+        throw new Error('Delete could not be confirmed by the server.');
+      }
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, targetPath);
   }
@@ -141,25 +192,9 @@ export function subscribeToTeamOrders(params: {
   return onSnapshot(
     q,
     (snapshot) => {
-      const orders: StoredTeamOrder[] = snapshot.docs.map((docSnap) => {
-        const data = docSnap.data();
-        const quantities = toSanitizedQuantities(data.quantities);
-        const computedTotal = calculateTotalCount(quantities);
-        const createdAtMs = timestampToMs(data.createdAt);
-        const updatedAtMs = data.updatedAt
-          ? timestampToMs(data.updatedAt)
-          : createdAtMs;
-        return {
-          id: docSnap.id,
-          customerName:
-            typeof data.customerName === 'string' ? data.customerName : 'Guest',
-          quantities,
-          totalCount: computedTotal,
-          createdAtMs,
-          updatedAtMs,
-        };
-      });
-
+      const orders = snapshot.docs.map((docSnap) =>
+        mapDocToOrder(docSnap.id, docSnap.data())
+      );
       orders.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
       params.onOrders(orders);
     },

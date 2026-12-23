@@ -9,6 +9,7 @@ import { TeamOrdersView } from './components/TeamOrdersView';
 import { ALL_MENU_ITEMS, MENU_CATEGORIES } from './data/menu';
 import {
   deleteTeamOrder,
+  fetchTeamOrdersFromServer,
   MAX_ORDER_TOTAL_COUNT,
   saveOrderByName,
   subscribeToTeamOrders,
@@ -21,6 +22,7 @@ import {
   createEmptyOrderState,
   CUSTOMER_NAME_MAX_LENGTH,
   filterMenuCategories,
+  nameToOrderId,
   parseStoredOrder,
   setItemQuantity,
   STORAGE_KEY,
@@ -30,6 +32,19 @@ import {
 
 const VALID_ITEM_IDS = new Set(ALL_MENU_ITEMS.map((item) => item.id));
 const ACTIVE_ORDER_ID_KEY = 'dravidam_active_order_id_v1';
+
+function toFriendlyError(err: unknown, fallback: string): string {
+  if (!(err instanceof Error)) return fallback;
+  try {
+    const parsed = JSON.parse(err.message) as { error?: string };
+    if (parsed && typeof parsed.error === 'string') {
+      return fallback;
+    }
+  } catch {
+    // Plain error message
+  }
+  return err.message || fallback;
+}
 
 function loadInitialState(): PersistedOrderState {
   if (typeof window === 'undefined') {
@@ -63,6 +78,11 @@ export default function App() {
   const [menuPhotoOpen, setMenuPhotoOpen] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const nameInputRef = useRef<HTMLInputElement>(null);
+  const savedOwnDraftRef = useRef<PersistedOrderState | null>(null);
+
+  const editingOtherOrder = Boolean(
+    isEditing && editingOrderId && editingOrderId !== activeOrderId
+  );
 
   // Live team orders (publicly readable)
   const [teamOrders, setTeamOrders] = useState<StoredTeamOrder[]>([]);
@@ -73,14 +93,15 @@ export default function App() {
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [saveError, setSaveError] = useState<string | null>(null);
 
-  // Persist local draft (name + dish quantities) so refresh restores details automatically
+  // Persist user's own local draft (never overwrite it while editing another teammate's order)
   useEffect(() => {
+    if (editingOtherOrder) return;
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...draft, submitted: false }));
     } catch {
       // Ignore storage quota or private browsing errors
     }
-  }, [draft]);
+  }, [draft, editingOtherOrder]);
 
   // Persist active submitted order ID locally
   useEffect(() => {
@@ -111,6 +132,14 @@ export default function App() {
     });
     return unsubscribe;
   }, []);
+
+  // Automatically clear stale activeOrderId if someone deleted it from the server
+  useEffect(() => {
+    if (teamLoading || !activeOrderId) return;
+    if (!teamOrders.some((o) => o.id === activeOrderId)) {
+      setActiveOrderId(null);
+    }
+  }, [teamLoading, activeOrderId, teamOrders]);
 
   // Resolve current user's submitted order from live Firestore list
   const myOrder = useMemo(() => {
@@ -144,11 +173,25 @@ export default function App() {
         itemsError: `Please keep your order at ${MAX_ORDER_TOTAL_COUNT} items or fewer.`,
       };
     }
+    if (base.itemsError && isEditing) {
+      return {
+        valid: false,
+        nameError: base.nameError,
+        itemsError: 'Select at least one item, or use Delete on Team Total to remove this order.',
+      };
+    }
     return base;
-  }, [draft.customerName, totalCount]);
+  }, [draft.customerName, totalCount, isEditing]);
 
   const displayedNameError = attemptedSubmit ? validation.nameError : null;
   const displayedItemsError = attemptedSubmit ? validation.itemsError : null;
+
+  const restoreOwnDraftIfSaved = () => {
+    if (savedOwnDraftRef.current) {
+      setDraft(savedOwnDraftRef.current);
+      savedOwnDraftRef.current = null;
+    }
+  };
 
   const handleNameChange = (value: string) => {
     setDraft((prev) => ({
@@ -172,6 +215,13 @@ export default function App() {
   const handleStartEdit = (orderToEdit?: StoredTeamOrder) => {
     const target = orderToEdit ?? myOrder;
     if (!target) return;
+
+    if (target.id !== activeOrderId) {
+      savedOwnDraftRef.current = { ...draft, quantities: { ...draft.quantities } };
+    } else {
+      savedOwnDraftRef.current = null;
+    }
+
     setDraft({
       customerName: target.customerName,
       quantities: { ...target.quantities },
@@ -190,15 +240,21 @@ export default function App() {
   };
 
   const handleCancelEdit = () => {
+    const wasOther = editingOtherOrder;
+    restoreOwnDraftIfSaved();
     setIsEditing(false);
     setEditingOrderId(null);
     setAttemptedSubmit(false);
     setSaveState('idle');
     setSaveError(null);
+    if (wasOther) {
+      setActiveView('team');
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleStartNewOrder = () => {
+    savedOwnDraftRef.current = null;
     setActiveOrderId(null);
     setEditingOrderId(null);
     setIsEditing(false);
@@ -217,12 +273,31 @@ export default function App() {
 
   const handleDeleteOrder = async (orderId: string) => {
     await deleteTeamOrder(orderId);
+    // Remove locally immediately and confirm fresh list from server
+    setTeamOrders((prev) => prev.filter((o) => o.id !== orderId));
+    try {
+      const fresh = await fetchTeamOrdersFromServer();
+      setTeamOrders(fresh);
+    } catch {
+      // Live onSnapshot listener will keep state synced
+    }
+
     if (orderId === activeOrderId) {
       setActiveOrderId(null);
     }
     if (orderId === editingOrderId) {
+      restoreOwnDraftIfSaved();
       setEditingOrderId(null);
       setIsEditing(false);
+    }
+    // Clear matching local draft quantities so an accidental Submit won't recreate the deleted order
+    if (!editingOtherOrder && draft.customerName.trim() && nameToOrderId(draft.customerName) === orderId) {
+      setDraft((prev) => ({
+        ...prev,
+        quantities: {},
+        submitted: false,
+        submittedAt: null,
+      }));
     }
   };
 
@@ -238,6 +313,7 @@ export default function App() {
 
     const cleanName = clampCustomerName(draft.customerName);
     const snapshotQuantities = { ...draft.quantities };
+    const wasEditingOther = editingOtherOrder;
     setSaveState('saving');
     setSaveError(null);
 
@@ -248,25 +324,36 @@ export default function App() {
         quantities: snapshotQuantities,
       });
 
-      setActiveOrderId(savedId);
+      try {
+        const fresh = await fetchTeamOrdersFromServer();
+        setTeamOrders(fresh);
+      } catch {
+        // Live onSnapshot listener will keep state synced
+      }
+
       setEditingOrderId(null);
       setSaveState('saved');
       setIsEditing(false);
       setAttemptedSubmit(false);
-      setDraft({
-        customerName: cleanName,
-        quantities: snapshotQuantities,
-        submitted: false,
-        submittedAt: null,
-      });
+
+      if (wasEditingOther) {
+        // Preserve the current user's own saved name/order and return to Team Total
+        restoreOwnDraftIfSaved();
+        setActiveView('team');
+      } else {
+        savedOwnDraftRef.current = null;
+        setActiveOrderId(savedId);
+        setDraft({
+          customerName: cleanName,
+          quantities: snapshotQuantities,
+          submitted: false,
+          submittedAt: null,
+        });
+      }
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
       setSaveState('error');
-      setSaveError(
-        err instanceof Error
-          ? err.message
-          : 'Could not save your order. Please try again.'
-      );
+      setSaveError(toFriendlyError(err, 'Could not save your order. Please try again.'));
     }
   };
 
@@ -280,13 +367,29 @@ export default function App() {
   return (
     <div className="min-h-screen bg-cream text-espresso flex flex-col">
       <StickyHeader
-        customerName={showSummary && myOrder ? myOrder.customerName : draft.customerName}
-        totalCount={showSummary && myOrder ? myOrder.totalCount : totalCount}
+        customerName={
+          editingOtherOrder
+            ? savedOwnDraftRef.current?.customerName ?? ''
+            : showSummary && myOrder
+              ? myOrder.customerName
+              : draft.customerName
+        }
+        totalCount={
+          editingOtherOrder
+            ? calculateTotalCount(savedOwnDraftRef.current?.quantities ?? {})
+            : showSummary && myOrder
+              ? myOrder.totalCount
+              : totalCount
+        }
         activeView={activeView}
         teamOrdersCount={teamOrders.length}
         hasExistingOrder={Boolean(myOrder)}
         isEditing={isEditing}
         onSelectView={(view) => {
+          if (editingOtherOrder && view === 'team') {
+            handleCancelEdit();
+            return;
+          }
           setActiveView(view);
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
@@ -331,14 +434,18 @@ export default function App() {
                     Dravidam Café · Team Party Pre-Order
                   </p>
                   <h1 className="mt-1.5 font-display text-3xl font-semibold tracking-tight text-espresso sm:text-4xl text-balance">
-                    {isEditing
-                      ? 'Edit your team order'
-                      : 'Pick your dishes for the team order'}
+                    {editingOtherOrder
+                      ? `Edit ${draft.customerName.trim() || 'teammate'}’s order`
+                      : isEditing
+                        ? 'Edit your team order'
+                        : 'Pick your dishes for the team order'}
                   </h1>
                   <p className="mt-2 text-[15px] leading-relaxed text-umber">
-                    {isEditing
-                      ? 'Update the name or quantities below and save your changes.'
-                      : 'Enter your name, pick your dishes, and submit directly to the shared team list.'}
+                    {editingOtherOrder
+                      ? 'Adjust quantities below and click Save changes to update this order on the server.'
+                      : isEditing
+                        ? 'Update the name or quantities below and save your changes.'
+                        : 'Enter your name, pick your dishes, and submit directly to the shared team list.'}
                   </p>
                 </div>
 

@@ -104,6 +104,22 @@ export function TeamOrdersView({
     window.setTimeout(() => setDownloaded(false), 2400);
   };
 
+  const formatUserError = (err: unknown, fallback: string): string => {
+    if (!(err instanceof Error)) return fallback;
+    try {
+      const parsed = JSON.parse(err.message) as { error?: string };
+      if (parsed && typeof parsed.error === 'string') {
+        if (/permission/i.test(parsed.error)) {
+          return 'Permission denied while deleting this order. Please refresh and try again.';
+        }
+        return fallback;
+      }
+    } catch {
+      // Plain user-facing error message
+    }
+    return err.message || fallback;
+  };
+
   const handleConfirmDelete = async (orderId: string) => {
     setDeletingId(orderId);
     setDeleteError(null);
@@ -112,7 +128,7 @@ export function TeamOrdersView({
       setConfirmDeleteId(null);
     } catch (err) {
       setDeleteError(
-        err instanceof Error ? err.message : 'Unable to delete this order right now.'
+        formatUserError(err, 'Unable to delete this order right now. Please try again.')
       );
     } finally {
       setDeletingId(null);
@@ -397,11 +413,12 @@ export function TeamOrdersView({
                           </span>
                           <button
                             type="button"
+                            disabled={deletingId === order.id}
                             onClick={() => {
                               setConfirmDeleteId(null);
                               setDeleteError(null);
                             }}
-                            className="rounded-md px-2.5 py-1.5 text-xs font-medium text-umber hover:bg-parchment hover:text-espresso"
+                            className="rounded-md px-2.5 py-1.5 text-xs font-medium text-umber hover:bg-parchment hover:text-espresso disabled:opacity-50"
                           >
                             Cancel
                           </button>
