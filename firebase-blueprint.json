@@ -177,9 +177,9 @@
       "schema": { "$ref": "#/entities/UserProfile" },
       "description": "Owner-only saved name and last order items for automatic refill after signing back in."
     },
-    "/team_orders/{userId}": {
+    "/team_orders/{orderId}": {
       "schema": { "$ref": "#/entities/UserTeamOrder" },
-      "description": "One order per verified Google user (doc ID === auth UID). Users can create once and edit their own order; team totals are publicly viewable with zero PII; any visitor can delete an individual order per user request."
+      "description": "Name-only team orders keyed by normalized attendee name (no Google Sign-In required; zero PII). Team totals, edits, and single-order deletes are open per user request."
     },
     "/public_orders/{orderId}": {
       "schema": { "$ref": "#/entities/PublicTeamOrder" },

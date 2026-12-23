@@ -3,10 +3,8 @@ import {
   Check,
   Copy,
   Download,
-  LogOut,
   Pencil,
   Printer,
-  Shield,
   Trash2,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
@@ -24,31 +22,19 @@ interface TeamOrdersViewProps {
   loading: boolean;
   errorMessage: string | null;
   orders: StoredTeamOrder[];
-  signedIn: boolean;
-  currentUserUid: string | null;
-  userEmail: string | null;
-  isAdmin: boolean;
-  signingIn: boolean;
-  onSignIn: () => void;
-  onSignOut: () => void;
+  activeOrderId: string | null;
   onBackToMenu: () => void;
-  onEditMyOrder: () => void;
-  onDeleteStoredOrder: (userId: string) => Promise<void>;
+  onEditOrder: (order: StoredTeamOrder) => void;
+  onDeleteStoredOrder: (orderId: string) => Promise<void>;
 }
 
 export function TeamOrdersView({
   loading,
   errorMessage,
   orders,
-  signedIn,
-  currentUserUid,
-  userEmail,
-  isAdmin,
-  signingIn,
-  onSignIn,
-  onSignOut,
+  activeOrderId,
   onBackToMenu,
-  onEditMyOrder,
+  onEditOrder,
   onDeleteStoredOrder,
 }: TeamOrdersViewProps) {
   const [copyMode, setCopyMode] = useState<'idle' | 'combined' | 'breakdown' | 'error'>('idle');
@@ -63,7 +49,7 @@ export function TeamOrdersView({
   );
 
   const hasOwnOrder = Boolean(
-    currentUserUid && orders.some((o) => o.ownerId === currentUserUid || o.id === currentUserUid)
+    activeOrderId && orders.some((o) => o.id === activeOrderId)
   );
 
   const copyText = async (text: string, mode: 'combined' | 'breakdown') => {
@@ -187,7 +173,7 @@ export function TeamOrdersView({
             No team orders yet
           </p>
           <p className="mt-1 text-sm text-umber">
-            Sign in with Google on the order form to place the first order.
+            Enter your name and pick your dishes on the order form to add the first order.
           </p>
           <button
             type="button"
@@ -330,9 +316,7 @@ export function TeamOrdersView({
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               {orders.map((order) => {
                 const rows = buildSummaryRows(order.quantities, ALL_MENU_ITEMS);
-                const isOwn = Boolean(
-                  currentUserUid && (order.ownerId === currentUserUid || order.id === currentUserUid)
-                );
+                const isOwn = Boolean(activeOrderId && order.id === activeOrderId);
                 const wasEdited = order.updatedAtMs - order.createdAtMs > 5000;
                 const displayDate = new Date(order.updatedAtMs).toLocaleString(undefined, {
                   dateStyle: 'medium',
@@ -384,17 +368,29 @@ export function TeamOrdersView({
                     </table>
 
                     <div className="mt-4 flex items-center justify-end gap-2 border-t border-border-warm/80 pt-3">
-                      {isOwn && !isConfirmingDelete && (
-                        <button
-                          type="button"
-                          onClick={onEditMyOrder}
-                          className="mr-auto inline-flex min-h-8 items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium text-espresso hover:bg-parchment"
-                        >
-                          <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                          Edit
-                        </button>
-                      )}
-                      {isConfirmingDelete ? (
+                      {!isConfirmingDelete ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => onEditOrder(order)}
+                            className="mr-auto inline-flex min-h-8 items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium text-espresso hover:bg-parchment"
+                          >
+                            <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConfirmDeleteId(order.id);
+                              setDeleteError(null);
+                            }}
+                            className="inline-flex min-h-8 items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            Delete
+                          </button>
+                        </>
+                      ) : (
                         <>
                           <span className="mr-auto text-xs font-medium text-red-700">
                             Delete this order?
@@ -418,18 +414,6 @@ export function TeamOrdersView({
                             {deletingId === order.id ? 'Deleting...' : 'Confirm'}
                           </button>
                         </>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setConfirmDeleteId(order.id);
-                            setDeleteError(null);
-                          }}
-                          className="inline-flex min-h-8 items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                          Delete
-                        </button>
                       )}
                     </div>
                   </article>
@@ -439,39 +423,6 @@ export function TeamOrdersView({
           </div>
         </div>
       )}
-
-      {/* Quiet account / organizer strip */}
-      <div className="no-print mt-12 flex flex-wrap items-center justify-between gap-3 border-t border-border-warm pt-4 text-xs text-umber">
-        <div className="flex items-center gap-2">
-          <Shield className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          {signedIn ? (
-            <span>
-              {isAdmin ? `Organizer (${userEmail})` : `Signed in as ${userEmail}`}
-            </span>
-          ) : (
-            <span>Sign in with Google to place or edit your one order.</span>
-          )}
-        </div>
-        {signedIn ? (
-          <button
-            type="button"
-            onClick={onSignOut}
-            className="inline-flex items-center gap-1 font-medium text-espresso hover:underline underline-offset-4"
-          >
-            <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-            Sign out
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={onSignIn}
-            disabled={signingIn}
-            className="font-medium text-espresso hover:underline underline-offset-4 disabled:opacity-60"
-          >
-            {signingIn ? 'Signing in...' : 'Sign in with Google'}
-          </button>
-        )}
-      </div>
     </section>
   );
 }

@@ -1,19 +1,16 @@
 # Security Specification — Dravidam Team Party Pre-Order
 
 ## 1. Data Invariants
-### `/team_orders/{userId}` (One order per verified Google user, editable by owner)
-1. Document ID `userId` MUST match `request.auth.uid` on both `create` and `update`, guaranteeing at the database level that each Google account can submit at most ONE order.
-2. Contains strictly NO PII (no email, phone, photo URL, or address). Only `ownerId`, `customerName`, `quantities`, `totalCount`, `createdAt`, and `updatedAt`.
-3. Every document ID must pass `isValidId(userId)` (`1..128` chars, `^[a-zA-Z0-9_\-]+$`).
-4. Strict key allowlist: `['ownerId', 'customerName', 'quantities', 'totalCount', 'createdAt', 'updatedAt']` (no shadow fields).
-5. `ownerId` matches `userId` and `request.auth.uid`, and is immutable on `update`.
-6. `customerName` is a string bounded to `1..80` chars.
-7. `quantities` is a non-empty map bounded to `1..67` entries.
-8. `totalCount` is an integer bounded to `1..200`.
-9. `createdAt == request.time` on `create` and immutable on `update`; `updatedAt == request.time` on both `create` and `update`.
-10. Partial update key guard: `incoming().diff(existing()).affectedKeys().hasOnly(['customerName', 'quantities', 'totalCount', 'updatedAt'])`.
-11. Reads (`get`, `list`) are intentionally public for the team results view so everyone can check live combined item counts (zero PII stored).
-12. Deletes are intentionally open to any visitor (`isValidId(userId)`) per explicit user request so anyone on the team can remove an order card; review before broad public sharing to prevent accidental or unauthorized deletions.
+### `/team_orders/{orderId}` (Name-only team orders — no sign-in required)
+1. Contains strictly NO PII (no email, phone, photo URL, or address). Only `customerName`, `quantities`, `totalCount`, `createdAt`, `updatedAt` (and optional legacy `ownerId` for previously created records).
+2. Every document ID must pass `isValidId(orderId)` (`1..128` chars, `^[a-zA-Z0-9_\-]+$`). Client derives deterministic IDs from normalized attendee names so resubmitting the same name updates that person's single order.
+3. Strict key allowlist: `['ownerId', 'customerName', 'quantities', 'totalCount', 'createdAt', 'updatedAt']` (no shadow fields).
+4. `customerName` is a string bounded to `1..80` chars.
+5. `quantities` is a non-empty map bounded to `1..67` entries.
+6. `totalCount` is an integer bounded to `1..200`.
+7. `createdAt == request.time` on `create` and immutable on `update`; `updatedAt == request.time` on both `create` and `update`.
+8. Partial update key guard: `incoming().diff(existing()).affectedKeys().hasOnly(['customerName', 'quantities', 'totalCount', 'updatedAt'])`.
+9. Reads, creates, updates, and single-order deletes are intentionally open without login per explicit user request; review before sharing broadly on public networks.
 
 ### `/public_orders/{orderId}` (Legacy unauthenticated responses)
 - Locked down to prevent new anonymous writes (`allow create, update: if false;`).

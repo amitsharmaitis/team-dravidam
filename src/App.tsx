@@ -1,5 +1,4 @@
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
-import { AlertCircle, Image as ImageIcon, LogIn, Search, Users, X } from 'lucide-react';
+import { AlertCircle, Image as ImageIcon, Search, Users, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { MenuCategorySection } from './components/MenuCategorySection';
 import { MenuPhotoModal } from './components/MenuPhotoModal';
@@ -8,17 +7,11 @@ import { OrderSummary } from './components/OrderSummary';
 import { StickyHeader, type AppView } from './components/StickyHeader';
 import { TeamOrdersView } from './components/TeamOrdersView';
 import { ALL_MENU_ITEMS, MENU_CATEGORIES } from './data/menu';
-import { auth, googleProvider } from './firebase';
 import {
-  checkIsOrganizer,
-  createUserOrder,
   deleteTeamOrder,
-  getUserProfile,
   MAX_ORDER_TOTAL_COUNT,
-  saveUserProfile,
+  saveOrderByName,
   subscribeToTeamOrders,
-  updateUserOrder,
-  type SavedUserProfile,
   type StoredTeamOrder,
 } from './services/orders';
 import {
@@ -36,39 +29,7 @@ import {
 } from './utils/order';
 
 const VALID_ITEM_IDS = new Set(ALL_MENU_ITEMS.map((item) => item.id));
-const PROFILE_CACHE_PREFIX = 'dravidam_profile_v1_';
-
-function readCachedProfile(uid: string): SavedUserProfile | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    const raw = window.localStorage.getItem(`${PROFILE_CACHE_PREFIX}${uid}`);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<SavedUserProfile>;
-    const customerName =
-      typeof parsed.customerName === 'string' ? clampCustomerName(parsed.customerName) : '';
-    if (!customerName) return null;
-    const cleanQuantities: Record<string, number> = {};
-    if (parsed.lastQuantities && typeof parsed.lastQuantities === 'object') {
-      for (const [id, qty] of Object.entries(parsed.lastQuantities)) {
-        if (VALID_ITEM_IDS.has(id) && typeof qty === 'number' && Number.isFinite(qty) && qty > 0) {
-          cleanQuantities[id] = Math.min(99, Math.floor(qty));
-        }
-      }
-    }
-    return { customerName, lastQuantities: cleanQuantities };
-  } catch {
-    return null;
-  }
-}
-
-function writeCachedProfile(uid: string, profile: SavedUserProfile): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(`${PROFILE_CACHE_PREFIX}${uid}`, JSON.stringify(profile));
-  } catch {
-    // Ignore quota / privacy mode errors
-  }
-}
+const ACTIVE_ORDER_ID_KEY = 'dravidam_active_order_id_v1';
 
 function loadInitialState(): PersistedOrderState {
   if (typeof window === 'undefined') {
@@ -81,8 +42,20 @@ function loadInitialState(): PersistedOrderState {
   }
 }
 
+function loadInitialActiveOrderId(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const val = window.localStorage.getItem(ACTIVE_ORDER_ID_KEY);
+    return val && val.trim().length > 0 ? val.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
 export default function App() {
   const [draft, setDraft] = useState<PersistedOrderState>(loadInitialState);
+  const [activeOrderId, setActiveOrderId] = useState<string | null>(loadInitialActiveOrderId);
+  const [editingOrderId, setEditingOrderId] = useState<string | null>(null);
   const [activeView, setActiveView] = useState<AppView>('order');
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState<string>('all');
@@ -91,7 +64,7 @@ export default function App() {
   const [isEditing, setIsEditing] = useState(false);
   const nameInputRef = useRef<HTMLInputElement>(null);
 
-  // Live team orders (publicly readable, zero PII)
+  // Live team orders (publicly readable)
   const [teamOrders, setTeamOrders] = useState<StoredTeamOrder[]>([]);
   const [teamLoading, setTeamLoading] = useState(true);
   const [teamError, setTeamError] = useState<string | null>(null);
@@ -100,15 +73,7 @@ export default function App() {
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [saveError, setSaveError] = useState<string | null>(null);
 
-  // Google Auth state (required to submit; enforces one order per account)
-  const [user, setUser] = useState<User | null>(null);
-  const [authReady, setAuthReady] = useState(false);
-  const [isAdmin, setIsAdmin] = useState(false);
-  const [signingIn, setSigningIn] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
-  const lastSavedNameRef = useRef<string>('');
-
-  // Persist local draft in localStorage so selections survive sign-in / refresh
+  // Persist local draft (name + dish quantities) so refresh restores details automatically
   useEffect(() => {
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...draft, submitted: false }));
@@ -116,6 +81,19 @@ export default function App() {
       // Ignore storage quota or private browsing errors
     }
   }, [draft]);
+
+  // Persist active submitted order ID locally
+  useEffect(() => {
+    try {
+      if (activeOrderId) {
+        window.localStorage.setItem(ACTIVE_ORDER_ID_KEY, activeOrderId);
+      } else {
+        window.localStorage.removeItem(ACTIVE_ORDER_ID_KEY);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, [activeOrderId]);
 
   // Subscribe to live /team_orders
   useEffect(() => {
@@ -134,95 +112,11 @@ export default function App() {
     return unsubscribe;
   }, []);
 
-  // Firebase Auth listener — automatically restores saved name & last order items
-  useEffect(() => {
-    let active = true;
-    const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
-      setUser(nextUser);
-      setAuthReady(true);
-      setAuthError(null);
-
-      if (!nextUser) {
-        setIsAdmin(false);
-        setIsEditing(false);
-        lastSavedNameRef.current = '';
-        return;
-      }
-
-      // Immediately hydrate from per-UID local cache so returning users see no flicker
-      const cached = readCachedProfile(nextUser.uid);
-      const googleFallback = nextUser.displayName
-        ? clampCustomerName(nextUser.displayName)
-        : '';
-      if (cached) {
-        lastSavedNameRef.current = cached.customerName;
-        setDraft((prev) => ({
-          ...prev,
-          customerName: prev.customerName.trim() ? prev.customerName : cached.customerName,
-          quantities:
-            Object.keys(prev.quantities).length > 0 ? prev.quantities : cached.lastQuantities,
-        }));
-      } else if (googleFallback) {
-        setDraft((prev) =>
-          prev.customerName.trim() ? prev : { ...prev, customerName: googleFallback }
-        );
-      }
-
-      // Fetch authoritative saved profile from Firestore (works across devices & after delete)
-      void getUserProfile(nextUser.uid).then((remote) => {
-        if (!active || !remote) return;
-        writeCachedProfile(nextUser.uid, remote);
-        lastSavedNameRef.current = remote.customerName;
-        setDraft((prev) => {
-          const currentTrimmed = prev.customerName.trim();
-          const canReplaceName =
-            !currentTrimmed ||
-            currentTrimmed === googleFallback ||
-            (cached !== null && currentTrimmed === cached.customerName);
-          return {
-            ...prev,
-            customerName: canReplaceName ? remote.customerName : prev.customerName,
-            quantities:
-              Object.keys(prev.quantities).length > 0 ? prev.quantities : remote.lastQuantities,
-          };
-        });
-      });
-
-      void checkIsOrganizer(
-        nextUser.uid,
-        nextUser.email,
-        nextUser.emailVerified
-      ).then((flag) => {
-        if (active) setIsAdmin(flag);
-      });
-    });
-    return () => {
-      active = false;
-      unsubscribe();
-    };
-  }, []);
-
-  // Check if the signed-in Google user already has their one order
+  // Resolve current user's submitted order from live Firestore list
   const myOrder = useMemo(() => {
-    if (!user) return null;
-    return teamOrders.find((o) => o.ownerId === user.uid || o.id === user.uid) ?? null;
-  }, [user, teamOrders]);
-
-  // Ensure users who already submitted an order before profile syncing still get their details saved
-  useEffect(() => {
-    if (!user || !myOrder) return;
-    if (lastSavedNameRef.current === myOrder.customerName) return;
-    lastSavedNameRef.current = myOrder.customerName;
-    writeCachedProfile(user.uid, {
-      customerName: myOrder.customerName,
-      lastQuantities: myOrder.quantities,
-    });
-    void saveUserProfile({
-      uid: user.uid,
-      customerName: myOrder.customerName,
-      lastQuantities: myOrder.quantities,
-    });
-  }, [user, myOrder]);
+    if (!activeOrderId) return null;
+    return teamOrders.find((o) => o.id === activeOrderId) ?? null;
+  }, [activeOrderId, teamOrders]);
 
   const totalCount = useMemo(
     () => calculateTotalCount(draft.quantities),
@@ -275,59 +169,16 @@ export default function App() {
     setAttemptedSubmit(false);
   };
 
-  const handleSignIn = async () => {
-    setSigningIn(true);
-    setAuthError(null);
-    try {
-      await signInWithPopup(auth, googleProvider);
-    } catch (err) {
-      const code =
-        err && typeof err === 'object' && 'code' in err
-          ? String((err as { code?: unknown }).code)
-          : '';
-      if (code !== 'auth/popup-closed-by-user') {
-        setAuthError('Could not sign in with Google. Please allow popups and try again.');
-      }
-      console.error('Google sign-in failed:', err);
-    } finally {
-      setSigningIn(false);
-    }
-  };
-
-  const handleNameBlur = () => {
-    if (!user) return;
-    const cleanName = clampCustomerName(draft.customerName);
-    if (!cleanName || cleanName === lastSavedNameRef.current) return;
-    lastSavedNameRef.current = cleanName;
-    const cached = readCachedProfile(user.uid);
-    writeCachedProfile(user.uid, {
-      customerName: cleanName,
-      lastQuantities: cached?.lastQuantities ?? draft.quantities,
-    });
-    void saveUserProfile({ uid: user.uid, customerName: cleanName });
-  };
-
-  const handleSignOut = async () => {
-    await signOut(auth);
-    setIsEditing(false);
-    setSaveState('idle');
-    setSaveError(null);
-    setDraft(createEmptyOrderState());
-    try {
-      window.localStorage.removeItem(STORAGE_KEY);
-    } catch {
-      // Ignore storage errors
-    }
-  };
-
-  const handleStartEdit = () => {
-    if (!myOrder) return;
+  const handleStartEdit = (orderToEdit?: StoredTeamOrder) => {
+    const target = orderToEdit ?? myOrder;
+    if (!target) return;
     setDraft({
-      customerName: myOrder.customerName,
-      quantities: { ...myOrder.quantities },
+      customerName: target.customerName,
+      quantities: { ...target.quantities },
       submitted: false,
       submittedAt: null,
     });
+    setEditingOrderId(target.id);
     setAttemptedSubmit(false);
     setSaveState('idle');
     setSaveError(null);
@@ -340,18 +191,42 @@ export default function App() {
 
   const handleCancelEdit = () => {
     setIsEditing(false);
+    setEditingOrderId(null);
     setAttemptedSubmit(false);
     setSaveState('idle');
     setSaveError(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleSubmit = async () => {
-    if (!user) {
-      await handleSignIn();
-      return;
-    }
+  const handleStartNewOrder = () => {
+    setActiveOrderId(null);
+    setEditingOrderId(null);
+    setIsEditing(false);
+    setAttemptedSubmit(false);
+    setSaveState('idle');
+    setSaveError(null);
+    setSearchQuery('');
+    setActiveCategory('all');
+    setDraft(createEmptyOrderState());
+    setActiveView('order');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.setTimeout(() => {
+      nameInputRef.current?.focus();
+    }, 60);
+  };
 
+  const handleDeleteOrder = async (orderId: string) => {
+    await deleteTeamOrder(orderId);
+    if (orderId === activeOrderId) {
+      setActiveOrderId(null);
+    }
+    if (orderId === editingOrderId) {
+      setEditingOrderId(null);
+      setIsEditing(false);
+    }
+  };
+
+  const handleSubmit = async () => {
     setAttemptedSubmit(true);
     if (!validation.valid) {
       if (validation.nameError && nameInputRef.current) {
@@ -367,31 +242,14 @@ export default function App() {
     setSaveError(null);
 
     try {
-      if (myOrder) {
-        await updateUserOrder({
-          uid: user.uid,
-          customerName: cleanName,
-          quantities: snapshotQuantities,
-        });
-      } else {
-        await createUserOrder({
-          uid: user.uid,
-          customerName: cleanName,
-          quantities: snapshotQuantities,
-        });
-      }
-      // Save profile name & last order items so re-login auto-fills everything
-      lastSavedNameRef.current = cleanName;
-      writeCachedProfile(user.uid, {
+      const savedId = await saveOrderByName({
+        orderId: isEditing ? editingOrderId : null,
         customerName: cleanName,
-        lastQuantities: snapshotQuantities,
-      });
-      void saveUserProfile({
-        uid: user.uid,
-        customerName: cleanName,
-        lastQuantities: snapshotQuantities,
+        quantities: snapshotQuantities,
       });
 
+      setActiveOrderId(savedId);
+      setEditingOrderId(null);
       setSaveState('saved');
       setIsEditing(false);
       setAttemptedSubmit(false);
@@ -401,11 +259,6 @@ export default function App() {
         submitted: false,
         submittedAt: null,
       });
-      try {
-        window.localStorage.removeItem(STORAGE_KEY);
-      } catch {
-        // Ignore storage errors
-      }
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
       setSaveState('error');
@@ -422,7 +275,7 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const showSummary = Boolean(user && myOrder && !isEditing);
+  const showSummary = Boolean(myOrder && !isEditing);
 
   return (
     <div className="min-h-screen bg-cream text-espresso flex flex-col">
@@ -433,15 +286,11 @@ export default function App() {
         teamOrdersCount={teamOrders.length}
         hasExistingOrder={Boolean(myOrder)}
         isEditing={isEditing}
-        signedIn={Boolean(user)}
-        signingIn={signingIn}
         onSelectView={(view) => {
           setActiveView(view);
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
-        onEditClick={handleStartEdit}
-        onSignIn={() => void handleSignIn()}
-        onSignOut={() => void handleSignOut()}
+        onEditClick={() => handleStartEdit()}
       />
 
       <main className="flex-1">
@@ -450,19 +299,13 @@ export default function App() {
             loading={teamLoading}
             errorMessage={teamError}
             orders={teamOrders}
-            signedIn={Boolean(user)}
-            currentUserUid={user?.uid ?? null}
-            userEmail={user?.email ?? null}
-            isAdmin={isAdmin}
-            signingIn={signingIn}
-            onSignIn={() => void handleSignIn()}
-            onSignOut={() => void handleSignOut()}
+            activeOrderId={activeOrderId}
             onBackToMenu={() => {
               setActiveView('order');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
-            onEditMyOrder={handleStartEdit}
-            onDeleteStoredOrder={deleteTeamOrder}
+            onEditOrder={(order) => handleStartEdit(order)}
+            onDeleteStoredOrder={handleDeleteOrder}
           />
         ) : showSummary && myOrder ? (
           <OrderSummary
@@ -474,8 +317,9 @@ export default function App() {
             saveState={saveState}
             saveError={saveError}
             teamOrdersCount={teamOrders.length}
-            onEditOrder={handleStartEdit}
+            onEditOrder={() => handleStartEdit()}
             onViewTeamOrders={handleViewTeamOrders}
+            onStartNewOrder={handleStartNewOrder}
           />
         ) : (
           <div className="mx-auto max-w-6xl px-4 pb-24 pt-7 sm:px-6 sm:pt-10 lg:px-8 lg:pb-16">
@@ -493,8 +337,8 @@ export default function App() {
                   </h1>
                   <p className="mt-2 text-[15px] leading-relaxed text-umber">
                     {isEditing
-                      ? 'Update your name or quantities below and save your changes.'
-                      : 'Sign in with Google to place one order per person. You can edit your order anytime.'}
+                      ? 'Update the name or quantities below and save your changes.'
+                      : 'Enter your name, pick your dishes, and submit directly to the shared team list.'}
                   </p>
                 </div>
 
@@ -522,34 +366,13 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Clean Google Sign-In prompt strip when signed out (mobile/tablet; desktop uses OrderBasket CTA) */}
-              {authReady && !user && (
-                <div className="mt-5 flex flex-col gap-3 rounded-xl border border-border-warm bg-white px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between lg:hidden">
-                  <div className="text-sm text-espresso">
-                    <span className="font-semibold">Sign in with Google required to submit.</span>{' '}
-                    <span className="text-umber">
-                      Each account can submit once and edit anytime.
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={signingIn}
-                    onClick={() => void handleSignIn()}
-                    className="inline-flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-lg bg-roast px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-roast-dark disabled:opacity-60 whitespace-nowrap"
-                  >
-                    <LogIn className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    {signingIn ? 'Signing in...' : 'Sign in with Google'}
-                  </button>
-                </div>
-              )}
-
-              {(authError || (saveState === 'error' && saveError)) && (
+              {saveState === 'error' && saveError && (
                 <div
                   role="alert"
                   className="mt-4 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
                 >
                   <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                  <p>{authError || saveError}</p>
+                  <p>{saveError}</p>
                 </div>
               )}
 
@@ -571,7 +394,6 @@ export default function App() {
                     placeholder="e.g. Aman Munjal"
                     value={draft.customerName}
                     onChange={(e) => handleNameChange(e.target.value)}
-                    onBlur={handleNameBlur}
                     aria-invalid={Boolean(displayedNameError)}
                     aria-describedby={displayedNameError ? 'attendee-name-error' : undefined}
                     className={`mt-1.5 h-11 w-full rounded-lg border bg-white px-3.5 text-[15px] text-espresso placeholder:text-umber/60 focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-roast ${
@@ -730,16 +552,13 @@ export default function App() {
                 customerName={draft.customerName}
                 selectedRows={selectedRows}
                 totalCount={totalCount}
-                signedIn={Boolean(user)}
                 isEditing={isEditing}
                 saving={saveState === 'saving'}
-                signingIn={signingIn}
                 nameError={displayedNameError}
                 itemsError={displayedItemsError}
                 onRemoveItem={(id) => handleQuantityChange(id, 0)}
                 onClearAll={handleClearItems}
                 onSubmit={() => void handleSubmit()}
-                onSignIn={() => void handleSignIn()}
                 onCancelEdit={handleCancelEdit}
               />
             </div>
@@ -751,9 +570,7 @@ export default function App() {
                   {totalCount === 1 ? '1 item' : `${totalCount} items`}
                 </p>
                 <p className="text-xs text-umber truncate">
-                  {user
-                    ? draft.customerName.trim() || 'Enter your name'
-                    : 'Sign in required to order'}
+                  {draft.customerName.trim() || 'Enter your name'}
                 </p>
               </div>
               <div className="flex items-center gap-2 shrink-0">
@@ -769,19 +586,15 @@ export default function App() {
                 )}
                 <button
                   type="button"
-                  disabled={saveState === 'saving' || signingIn}
+                  disabled={saveState === 'saving'}
                   onClick={() => void handleSubmit()}
                   className="min-h-10 rounded-lg bg-roast px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-roast-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-roast whitespace-nowrap disabled:opacity-60"
                 >
-                  {user
-                    ? saveState === 'saving'
-                      ? 'Saving...'
-                      : isEditing
-                        ? 'Save'
-                        : 'Submit Order'
-                    : signingIn
-                      ? 'Signing in...'
-                      : 'Sign in'}
+                  {saveState === 'saving'
+                    ? 'Saving...'
+                    : isEditing
+                      ? 'Save'
+                      : 'Submit Order'}
                 </button>
               </div>
             </div>

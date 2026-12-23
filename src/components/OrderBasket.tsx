@@ -1,20 +1,17 @@
-import { AlertCircle, LogIn, Trash2 } from 'lucide-react';
+import { AlertCircle, Trash2 } from 'lucide-react';
 import { type SummaryRow } from '../utils/order';
 
 interface OrderBasketProps {
   customerName: string;
   selectedRows: SummaryRow[];
   totalCount: number;
-  signedIn: boolean;
   isEditing: boolean;
   saving: boolean;
-  signingIn: boolean;
   nameError: string | null;
   itemsError: string | null;
   onRemoveItem: (itemId: string) => void;
   onClearAll: () => void;
   onSubmit: () => void;
-  onSignIn: () => void;
   onCancelEdit: () => void;
 }
 
@@ -22,16 +19,13 @@ export function OrderBasket({
   customerName,
   selectedRows,
   totalCount,
-  signedIn,
   isEditing,
   saving,
-  signingIn,
   nameError,
   itemsError,
   onRemoveItem,
   onClearAll,
   onSubmit,
-  onSignIn,
   onCancelEdit,
 }: OrderBasketProps) {
   const displayName = customerName.trim();
@@ -44,7 +38,7 @@ export function OrderBasket({
       <div className="rounded-xl border border-border-warm bg-white p-5">
         <div className="flex items-baseline justify-between gap-2 border-b border-border-warm pb-3">
           <h2 className="font-display text-lg font-semibold text-espresso">
-            {isEditing ? 'Edit Your Order' : 'Your Order'}
+            {isEditing ? 'Edit Order' : 'Your Order'}
           </h2>
           {selectedRows.length > 0 && (
             <button
@@ -118,47 +112,30 @@ export function OrderBasket({
           </div>
         )}
 
-        {signedIn ? (
-          <div className="mt-4 space-y-2">
+        <div className="mt-4 space-y-2">
+          <button
+            type="button"
+            disabled={saving}
+            onClick={onSubmit}
+            className="w-full rounded-lg bg-roast px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-roast-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-roast disabled:opacity-60"
+          >
+            {saving
+              ? 'Saving...'
+              : isEditing
+                ? 'Save changes'
+                : 'Submit Order'}
+          </button>
+          {isEditing && (
             <button
               type="button"
               disabled={saving}
-              onClick={onSubmit}
-              className="w-full rounded-lg bg-roast px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-roast-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-roast disabled:opacity-60"
+              onClick={onCancelEdit}
+              className="w-full rounded-lg border border-border-warm bg-white px-4 py-2 text-sm font-medium text-espresso transition-colors hover:bg-parchment disabled:opacity-60"
             >
-              {saving
-                ? 'Saving...'
-                : isEditing
-                  ? 'Save changes'
-                  : 'Submit Order'}
+              Cancel editing
             </button>
-            {isEditing && (
-              <button
-                type="button"
-                disabled={saving}
-                onClick={onCancelEdit}
-                className="w-full rounded-lg border border-border-warm bg-white px-4 py-2 text-sm font-medium text-espresso transition-colors hover:bg-parchment disabled:opacity-60"
-              >
-                Cancel editing
-              </button>
-            )}
-          </div>
-        ) : (
-          <div className="mt-4 space-y-2">
-            <button
-              type="button"
-              disabled={signingIn}
-              onClick={onSignIn}
-              className="flex w-full items-center justify-center gap-2 rounded-lg bg-roast px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-roast-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-roast disabled:opacity-60"
-            >
-              <LogIn className="h-4 w-4 shrink-0" aria-hidden="true" />
-              {signingIn ? 'Signing in...' : 'Sign in with Google'}
-            </button>
-            <p className="text-center text-xs text-umber">
-              One order per Google account. You can edit it anytime.
-            </p>
-          </div>
-        )}
+          )}
+        </div>
       </div>
     </aside>
   );

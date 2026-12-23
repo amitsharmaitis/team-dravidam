@@ -1,4 +1,4 @@
-import { Check, Copy, Download, Pencil, Printer, Users } from 'lucide-react';
+import { Check, Copy, Download, Pencil, Printer, RotateCcw, Users } from 'lucide-react';
 import { useState } from 'react';
 import {
   formatSummaryAsCsv,
@@ -17,6 +17,7 @@ interface OrderSummaryProps {
   teamOrdersCount: number;
   onEditOrder: () => void;
   onViewTeamOrders: () => void;
+  onStartNewOrder: () => void;
 }
 
 export function OrderSummary({
@@ -30,6 +31,7 @@ export function OrderSummary({
   teamOrdersCount,
   onEditOrder,
   onViewTeamOrders,
+  onStartNewOrder,
 }: OrderSummaryProps) {
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'error'>('idle');
   const [downloaded, setDownloaded] = useState(false);
@@ -119,7 +121,7 @@ export function OrderSummary({
         <p className="mt-1.5 text-sm text-umber">
           {saveState === 'error'
             ? saveError || 'Please try editing and saving again.'
-            : 'Each Google account gets one order. You can edit your selections anytime before booking.'}
+            : 'Saved under your name. You can edit your selections anytime before booking.'}
         </p>
       </div>
 
@@ -248,11 +250,21 @@ export function OrderSummary({
           </button>
         </div>
 
-        <p className="mt-2 border-t border-border-warm pt-4 text-xs text-umber">
-          {formattedUpdated
-            ? `Submitted ${formattedCreated} · Last updated ${formattedUpdated}`
-            : `Submitted · ${formattedCreated}`}
-        </p>
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border-warm pt-4 text-xs text-umber">
+          <span>
+            {formattedUpdated
+              ? `Submitted ${formattedCreated} · Last updated ${formattedUpdated}`
+              : `Submitted · ${formattedCreated}`}
+          </span>
+          <button
+            type="button"
+            onClick={onStartNewOrder}
+            className="inline-flex items-center gap-1.5 font-medium text-espresso hover:underline underline-offset-4"
+          >
+            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+            Reset / New Order
+          </button>
+        </div>
       </div>
     </section>
   );

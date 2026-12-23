@@ -167,24 +167,53 @@ service cloud.firestore {
         && userId == request.auth.uid;
     }
 
-    // One order per verified Google user (doc ID === auth UID); editable by owner; team totals readable by all (zero PII)
-    match /team_orders/{userId} {
-      allow get: if isValidId(userId);
+    function isValidNameTeamOrder(data) {
+      return data.keys().hasAll([
+          'customerName',
+          'quantities',
+          'totalCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'customerName',
+          'quantities',
+          'totalCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && (!('ownerId' in data) || (
+          data.ownerId is string
+          && data.ownerId.size() >= 1
+          && data.ownerId.size() <= 128
+          && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        ))
+        && data.customerName is string
+        && data.customerName.size() >= 1
+        && data.customerName.size() <= 80
+        && data.quantities is map
+        && data.quantities.size() >= 1
+        && data.quantities.size() <= 67
+        && data.totalCount is int
+        && data.totalCount >= 1
+        && data.totalCount <= 200
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Name-only team orders (no sign-in required; zero PII; editable and deletable per team request)
+    match /team_orders/{orderId} {
+      allow get: if isValidId(orderId);
       allow list: if true;
 
-      allow create: if isVerifiedUser()
-        && isValidId(userId)
-        && userId == request.auth.uid
-        && isValidUserTeamOrder(incoming(), request.auth.uid)
+      allow create: if isValidId(orderId)
+        && isValidNameTeamOrder(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
-      allow update: if isVerifiedUser()
-        && isValidId(userId)
-        && userId == request.auth.uid
-        && existing().ownerId == request.auth.uid
-        && isValidUserTeamOrder(incoming(), existing().ownerId)
-        && incoming().ownerId == existing().ownerId
+      allow update: if isValidId(orderId)
+        && isValidNameTeamOrder(incoming())
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -194,7 +223,7 @@ service cloud.firestore {
           'updatedAt'
         ]);
 
-      allow delete: if isValidId(userId);
+      allow delete: if isValidId(orderId);
     }
 
     // Legacy unauthenticated responses — locked to organizer read/delete only

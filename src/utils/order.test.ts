@@ -12,6 +12,7 @@ import {
   formatIndividualBreakdownText,
   formatSummaryAsCsv,
   formatSummaryAsText,
+  nameToOrderId,
   parseStoredOrder,
   setItemQuantity,
   validateOrder,
@@ -158,4 +159,11 @@ test('parseStoredOrder safely handles malformed JSON, unknown IDs, and invalid s
     validIds
   );
   assert.equal(submittedWithoutName.submitted, false);
+});
+
+test('nameToOrderId produces deterministic Firestore-safe IDs', () => {
+  assert.equal(nameToOrderId('Aman Munjal'), 'aman-munjal');
+  assert.equal(nameToOrderId('  Priya  Nair!  '), 'priya-nair');
+  assert.equal(nameToOrderId('A'.repeat(120)).length, 80);
+  assert.match(nameToOrderId('***'), /^guest-\d+$/);
 });

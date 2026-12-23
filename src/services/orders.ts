@@ -12,33 +12,22 @@ import {
   updateDoc,
 } from 'firebase/firestore';
 import { ALL_MENU_ITEMS } from '../data/menu';
-import {
-  db,
-  handleFirestoreError,
-  OperationType,
-  ORGANIZER_EMAIL,
-} from '../firebase';
+import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   calculateTotalCount,
   clampCustomerName,
+  nameToOrderId,
   sanitizeQuantity,
   type OrderQuantities,
 } from '../utils/order';
 
 const VALID_ITEM_IDS = new Set(ALL_MENU_ITEMS.map((item) => item.id));
 const TEAM_ORDERS_COLLECTION = 'team_orders';
-const USER_PROFILES_COLLECTION = 'user_profiles';
 const MAX_TEAM_ORDERS_FETCH = 200;
 export const MAX_ORDER_TOTAL_COUNT = 200;
 
-export interface SavedUserProfile {
-  customerName: string;
-  lastQuantities: OrderQuantities;
-}
-
 export interface StoredTeamOrder {
   id: string;
-  ownerId: string;
   customerName: string;
   quantities: OrderQuantities;
   totalCount: number;
@@ -75,78 +64,6 @@ function timestampToMs(value: unknown): number {
   return Date.now();
 }
 
-export async function checkIsOrganizer(
-  uid: string,
-  email: string | null,
-  emailVerified: boolean
-): Promise<boolean> {
-  if (!emailVerified) return false;
-  if (email === ORGANIZER_EMAIL) return true;
-  try {
-    const adminSnap = await getDoc(doc(db, 'admins', uid));
-    return adminSnap.exists();
-  } catch {
-    return false;
-  }
-}
-
-export async function getUserProfile(uid: string): Promise<SavedUserProfile | null> {
-  const targetPath = `${USER_PROFILES_COLLECTION}/${uid}`;
-  try {
-    const snap = await getDoc(doc(db, USER_PROFILES_COLLECTION, uid));
-    if (!snap.exists()) {
-      return null;
-    }
-    const data = snap.data();
-    const customerName =
-      typeof data.customerName === 'string' ? clampCustomerName(data.customerName) : '';
-    if (!customerName) {
-      return null;
-    }
-    return {
-      customerName,
-      lastQuantities: toSanitizedQuantities(data.lastQuantities),
-    };
-  } catch (error) {
-    try {
-      handleFirestoreError(error, OperationType.GET, targetPath);
-    } catch {
-      return null;
-    }
-  }
-}
-
-export async function saveUserProfile(params: {
-  uid: string;
-  customerName: string;
-  lastQuantities?: OrderQuantities;
-}): Promise<void> {
-  const cleanName = clampCustomerName(params.customerName);
-  if (!cleanName) return;
-
-  const targetPath = `${USER_PROFILES_COLLECTION}/${params.uid}`;
-  const docRef = doc(db, USER_PROFILES_COLLECTION, params.uid);
-  const payload: Record<string, unknown> = {
-    ownerId: params.uid,
-    customerName: cleanName,
-    updatedAt: serverTimestamp(),
-  };
-
-  if (params.lastQuantities !== undefined) {
-    payload.lastQuantities = toSanitizedQuantities(params.lastQuantities);
-  }
-
-  try {
-    await setDoc(docRef, payload, { merge: true });
-  } catch (error) {
-    try {
-      handleFirestoreError(error, OperationType.WRITE, targetPath);
-    } catch {
-      // Non-blocking profile save; order save status is surfaced separately.
-    }
-  }
-}
-
 function validatePayload(customerName: string, quantities: OrderQuantities) {
   const cleanName = clampCustomerName(customerName);
   const cleanQuantities = toSanitizedQuantities(quantities);
@@ -166,58 +83,47 @@ function validatePayload(customerName: string, quantities: OrderQuantities) {
   return { cleanName, cleanQuantities, totalCount };
 }
 
-export async function createUserOrder(params: {
-  uid: string;
+export async function saveOrderByName(params: {
+  orderId?: string | null;
   customerName: string;
   quantities: OrderQuantities;
-}): Promise<void> {
+}): Promise<string> {
   const { cleanName, cleanQuantities, totalCount } = validatePayload(
     params.customerName,
     params.quantities
   );
-  const targetPath = `${TEAM_ORDERS_COLLECTION}/${params.uid}`;
+  const targetId = params.orderId?.trim() || nameToOrderId(cleanName);
+  const targetPath = `${TEAM_ORDERS_COLLECTION}/${targetId}`;
+  const docRef = doc(db, TEAM_ORDERS_COLLECTION, targetId);
 
   try {
-    await setDoc(doc(db, TEAM_ORDERS_COLLECTION, params.uid), {
-      ownerId: params.uid,
-      customerName: cleanName,
-      quantities: cleanQuantities,
-      totalCount,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    const existingSnap = await getDoc(docRef);
+    if (existingSnap.exists()) {
+      await updateDoc(docRef, {
+        customerName: cleanName,
+        quantities: cleanQuantities,
+        totalCount,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(docRef, {
+        customerName: cleanName,
+        quantities: cleanQuantities,
+        totalCount,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return targetId;
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, targetPath);
+    handleFirestoreError(error, OperationType.WRITE, targetPath);
   }
 }
 
-export async function updateUserOrder(params: {
-  uid: string;
-  customerName: string;
-  quantities: OrderQuantities;
-}): Promise<void> {
-  const { cleanName, cleanQuantities, totalCount } = validatePayload(
-    params.customerName,
-    params.quantities
-  );
-  const targetPath = `${TEAM_ORDERS_COLLECTION}/${params.uid}`;
-
+export async function deleteTeamOrder(orderId: string): Promise<void> {
+  const targetPath = `${TEAM_ORDERS_COLLECTION}/${orderId}`;
   try {
-    await updateDoc(doc(db, TEAM_ORDERS_COLLECTION, params.uid), {
-      customerName: cleanName,
-      quantities: cleanQuantities,
-      totalCount,
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, targetPath);
-  }
-}
-
-export async function deleteTeamOrder(userId: string): Promise<void> {
-  const targetPath = `${TEAM_ORDERS_COLLECTION}/${userId}`;
-  try {
-    await deleteDoc(doc(db, TEAM_ORDERS_COLLECTION, userId));
+    await deleteDoc(doc(db, TEAM_ORDERS_COLLECTION, orderId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, targetPath);
   }
@@ -245,8 +151,6 @@ export function subscribeToTeamOrders(params: {
           : createdAtMs;
         return {
           id: docSnap.id,
-          ownerId:
-            typeof data.ownerId === 'string' ? data.ownerId : docSnap.id,
           customerName:
             typeof data.customerName === 'string' ? data.customerName : 'Guest',
           quantities,

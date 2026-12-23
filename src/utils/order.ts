@@ -262,6 +262,15 @@ export function parseStoredOrder(raw: string | null, validIds: Set<string>): Per
   }
 }
 
+export function nameToOrderId(name: string): string {
+  const cleaned = clampCustomerName(name)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 80);
+  return cleaned || `guest-${Date.now()}`;
+}
+
 export function formatCurrency(amount: number): string {
   return `₹${amount.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 }

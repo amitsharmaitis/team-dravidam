@@ -7,12 +7,8 @@ interface StickyHeaderProps {
   teamOrdersCount: number;
   hasExistingOrder: boolean;
   isEditing: boolean;
-  signedIn: boolean;
-  signingIn: boolean;
   onSelectView: (view: AppView) => void;
   onEditClick: () => void;
-  onSignIn: () => void;
-  onSignOut: () => void;
 }
 
 export function StickyHeader({
@@ -22,15 +18,12 @@ export function StickyHeader({
   teamOrdersCount,
   hasExistingOrder,
   isEditing,
-  signedIn,
-  signingIn,
   onSelectView,
   onEditClick,
-  onSignIn,
-  onSignOut,
 }: StickyHeaderProps) {
   const displayName = customerName.trim();
   const countLabel = totalCount === 1 ? '1 item' : `${totalCount} items`;
+  const showUserMeta = Boolean(displayName) || totalCount > 0;
 
   return (
     <header className="no-print sticky top-0 z-30 h-12 sm:h-14 border-b border-border-warm bg-cream/95 backdrop-blur-sm">
@@ -85,41 +78,35 @@ export function StickyHeader({
         </nav>
 
         <div className="hidden sm:flex min-w-0 items-center gap-3 shrink-0">
-          {signedIn && (
-            <>
-              <div
-                className="flex min-w-0 items-center gap-2 text-sm text-umber"
-                aria-live="polite"
-              >
-                <span className="truncate font-medium text-espresso max-w-[140px]">
-                  {displayName || 'Signed in'}
-                </span>
-                <span aria-hidden="true" className="text-border-warm">
-                  ·
-                </span>
-                <span className="tabular-nums whitespace-nowrap shrink-0">
-                  {countLabel}
-                </span>
-              </div>
-
-              {hasExistingOrder && !isEditing && activeView === 'order' && (
-                <button
-                  type="button"
-                  onClick={onEditClick}
-                  className="rounded-md border border-border-warm bg-white px-3 py-1.5 text-sm font-medium text-espresso transition-colors hover:bg-parchment whitespace-nowrap shrink-0"
-                >
-                  Edit Order
-                </button>
+          {showUserMeta && (
+            <div
+              className="flex min-w-0 items-center gap-2 text-sm text-umber"
+              aria-live="polite"
+            >
+              {displayName && (
+                <>
+                  <span className="truncate font-medium text-espresso max-w-[160px]">
+                    {displayName}
+                  </span>
+                  <span aria-hidden="true" className="text-border-warm">
+                    ·
+                  </span>
+                </>
               )}
+              <span className="tabular-nums whitespace-nowrap shrink-0">
+                {countLabel}
+              </span>
+            </div>
+          )}
 
-              <button
-                type="button"
-                onClick={onSignOut}
-                className="text-xs font-medium text-umber hover:text-espresso underline-offset-4 hover:underline whitespace-nowrap shrink-0"
-              >
-                Sign out
-              </button>
-            </>
+          {hasExistingOrder && !isEditing && activeView === 'order' && (
+            <button
+              type="button"
+              onClick={onEditClick}
+              className="rounded-md border border-border-warm bg-white px-3 py-1.5 text-sm font-medium text-espresso transition-colors hover:bg-parchment whitespace-nowrap shrink-0"
+            >
+              Edit Order
+            </button>
           )}
         </div>
       </div>
