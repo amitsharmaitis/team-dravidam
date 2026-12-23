@@ -23,7 +23,7 @@ export interface OrderValidationResult {
 
 export const STORAGE_KEY = 'dravidam_team_party_order_v1';
 export const MAX_ITEM_QTY = 99;
-export const MAX_ORDER_TOTAL_COUNT = 2;
+export const MAX_ORDER_TOTAL_COUNT = 4;
 export const CUSTOMER_NAME_MAX_LENGTH = 80;
 
 export function clampCustomerName(name: string): string {

@@ -169,26 +169,28 @@ test('nameToOrderId produces deterministic Firestore-safe IDs', () => {
   assert.match(nameToOrderId('***'), /^guest-\d+$/);
 });
 
-test('setItemQuantity enforces maximum 2 total items per order when maxTotal is set', () => {
-  assert.equal(MAX_ORDER_TOTAL_COUNT, 2);
+test('setItemQuantity enforces maximum 4 total items per order when maxTotal is set', () => {
+  assert.equal(MAX_ORDER_TOTAL_COUNT, 4);
 
-  // Two distinct items allowed, third blocked
+  // Up to four items allowed, fifth blocked
   let q = setItemQuantity({}, 'plain-dosa', 1, MAX_ORDER_TOTAL_COUNT);
   q = setItemQuantity(q, 'masala-dosa', 1, MAX_ORDER_TOTAL_COUNT);
+  q = setItemQuantity(q, 'curd-rice', 1, MAX_ORDER_TOTAL_COUNT);
   q = setItemQuantity(q, 'jamun-kala-khattan', 1, MAX_ORDER_TOTAL_COUNT);
-  assert.deepEqual(q, { 'plain-dosa': 1, 'masala-dosa': 1 });
-  assert.equal(calculateTotalCount(q), 2);
+  q = setItemQuantity(q, 'lemon-rice', 1, MAX_ORDER_TOTAL_COUNT);
+  assert.equal(calculateTotalCount(q), 4);
+  assert.equal('lemon-rice' in q, false);
 
-  // Increasing an existing item past total 2 is blocked
+  // Increasing an existing item past total 4 is blocked
   q = setItemQuantity(q, 'plain-dosa', 2, MAX_ORDER_TOTAL_COUNT);
   assert.equal(q['plain-dosa'], 1);
 
-  // Two of the same item allowed, capped at 2
-  let same = setItemQuantity({}, 'plain-dosa', 5, MAX_ORDER_TOTAL_COUNT);
-  assert.deepEqual(same, { 'plain-dosa': 2 });
+  // Four of the same item allowed, capped at 4
+  let same = setItemQuantity({}, 'plain-dosa', 7, MAX_ORDER_TOTAL_COUNT);
+  assert.deepEqual(same, { 'plain-dosa': 4 });
 
   // Reducing lets another item be added
-  same = setItemQuantity(same, 'plain-dosa', 1, MAX_ORDER_TOTAL_COUNT);
+  same = setItemQuantity(same, 'plain-dosa', 3, MAX_ORDER_TOTAL_COUNT);
   same = setItemQuantity(same, 'curd-rice', 1, MAX_ORDER_TOTAL_COUNT);
-  assert.deepEqual(same, { 'plain-dosa': 1, 'curd-rice': 1 });
+  assert.deepEqual(same, { 'plain-dosa': 3, 'curd-rice': 1 });
 });
