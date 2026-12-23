@@ -38,7 +38,7 @@ export function MenuPhotoModal({ open, onClose }: MenuPhotoModalProps) {
     >
       <div className="flex items-center justify-between border-b border-border-warm bg-white px-5 py-3.5">
         <h2 id="menu-photo-title" className="font-display text-lg font-semibold text-espresso">
-          Original Dravidam Menu
+          Updated Dravidam Menu
         </h2>
         <button
           type="button"
@@ -52,7 +52,7 @@ export function MenuPhotoModal({ open, onClose }: MenuPhotoModalProps) {
       <div className="max-h-[calc(90vh-64px)] overflow-y-auto bg-parchment p-4">
         <img
           src={MENU_IMAGE_PATH}
-          alt="Original Dravidam Café printed menu showing categories, dishes, and prices"
+          alt="Updated Dravidam Café printed menu showing categories, dishes, and prices"
           referrerPolicy="no-referrer"
           className="mx-auto h-auto max-w-full rounded-lg border border-border-warm bg-white"
         />

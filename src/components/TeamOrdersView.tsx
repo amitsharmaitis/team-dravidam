@@ -3,8 +3,10 @@ import {
   Check,
   Copy,
   Download,
+  Lock,
   Pencil,
   Printer,
+  QrCode,
   Trash2,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
@@ -13,10 +15,15 @@ import type { StoredTeamOrder } from '../services/orders';
 import {
   aggregateTeamOrders,
   buildSummaryRows,
+  calculatePriceBreakdown,
   formatIndividualBreakdownText,
+  formatMoney,
+  formatRowAmount,
+  formatRowPrice,
   formatSummaryAsCsv,
   formatSummaryAsText,
 } from '../utils/order';
+import type { PaymentModalContext } from './PaymentModal';
 
 interface TeamOrdersViewProps {
   loading: boolean;
@@ -26,6 +33,8 @@ interface TeamOrdersViewProps {
   onBackToMenu: () => void;
   onEditOrder: (order: StoredTeamOrder) => void;
   onDeleteStoredOrder: (orderId: string) => Promise<void>;
+  onOpenPay: (context: PaymentModalContext) => void;
+  locked?: boolean;
 }
 
 export function TeamOrdersView({
@@ -36,6 +45,8 @@ export function TeamOrdersView({
   onBackToMenu,
   onEditOrder,
   onDeleteStoredOrder,
+  onOpenPay,
+  locked = false,
 }: TeamOrdersViewProps) {
   const [copyMode, setCopyMode] = useState<'idle' | 'combined' | 'breakdown' | 'error'>('idle');
   const [downloaded, setDownloaded] = useState(false);
@@ -82,7 +93,10 @@ export function TeamOrdersView({
       combined.orderCount === 1
         ? 'Combined Team Total (1 person)'
         : `Combined Team Total (${combined.orderCount} people)`;
-    void copyText(formatSummaryAsText(label, combined.rows, combined.totalCount), 'combined');
+    void copyText(
+      formatSummaryAsText(label, combined.rows, combined.totalCount, combined.pricing),
+      'combined'
+    );
   };
 
   const handleCopyBreakdown = () => {
@@ -90,7 +104,7 @@ export function TeamOrdersView({
   };
 
   const handleDownloadCsv = () => {
-    const csv = formatSummaryAsCsv(combined.rows, combined.totalCount);
+    const csv = formatSummaryAsCsv(combined.rows, combined.totalCount, combined.pricing);
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -157,18 +171,54 @@ export function TeamOrdersView({
               : `${combined.orderCount} team members`}{' '}
             · {combined.totalCount}{' '}
             {combined.totalCount === 1 ? 'item ordered' : 'items ordered'}
+            {combined.orderCount > 0 && (
+              <> · Est. {formatMoney(combined.pricing.estimatedTotal)}</>
+            )}
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={onBackToMenu}
-          className="inline-flex min-h-10 shrink-0 items-center gap-1.5 self-start rounded-lg border border-border-warm bg-white px-3.5 py-2 text-sm font-medium text-espresso transition-colors hover:bg-parchment sm:self-end whitespace-nowrap"
-        >
-          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-          {hasOwnOrder ? 'Back to My Order' : 'Back to Order Form'}
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-end">
+          <button
+            type="button"
+            onClick={() =>
+              onOpenPay(
+                orders.length > 0
+                  ? {
+                      payerName: 'Dravidam Team Order',
+                      amount: combined.pricing.estimatedTotal,
+                    }
+                  : {}
+              )
+            }
+            className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-lg bg-leaf px-3.5 py-2 text-sm font-semibold text-white transition-colors hover:bg-leaf-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-leaf whitespace-nowrap"
+          >
+            <QrCode className="h-4 w-4 shrink-0" aria-hidden="true" />
+            Pay Now
+          </button>
+
+          <button
+            type="button"
+            onClick={onBackToMenu}
+            className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-lg border border-border-warm bg-white px-3.5 py-2 text-sm font-medium text-espresso transition-colors hover:bg-parchment whitespace-nowrap"
+          >
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+            {hasOwnOrder ? 'Back to My Order' : locked ? 'View Menu Prices' : 'Back to Order Form'}
+          </button>
+        </div>
       </div>
+
+      {locked && (
+        <div
+          role="status"
+          className="no-print mt-5 flex items-start gap-2.5 rounded-lg border border-roast/25 bg-parchment/75 px-4 py-3 text-sm text-espresso"
+        >
+          <Lock className="mt-0.5 h-4 w-4 shrink-0 text-roast" aria-hidden="true" />
+          <p>
+            <span className="font-semibold">Orders and prices are locked.</span>{' '}
+            Editing, adding, and deleting orders are disabled. Please review the final amounts below and pay via UPI.
+          </p>
+        </div>
+      )}
 
       {(errorMessage || deleteError) && (
         <div
@@ -189,23 +239,27 @@ export function TeamOrdersView({
             No team orders yet
           </p>
           <p className="mt-1 text-sm text-umber">
-            Enter your name and pick your dishes on the order form to add the first order.
+            {locked
+              ? 'Orders are currently locked.'
+              : 'Enter your name and pick your dishes on the order form to add the first order.'}
           </p>
-          <button
-            type="button"
-            onClick={onBackToMenu}
-            className="mt-5 rounded-lg bg-roast px-4 py-2.5 text-sm font-semibold text-white hover:bg-roast-dark"
-          >
-            Go to Order Form
-          </button>
+          {!locked && (
+            <button
+              type="button"
+              onClick={onBackToMenu}
+              className="mt-5 rounded-lg bg-roast px-4 py-2.5 text-sm font-semibold text-white hover:bg-roast-dark"
+            >
+              Go to Order Form
+            </button>
+          )}
         </div>
       ) : (
         <div className="mt-7 space-y-10">
-          {/* Combined Item Count Table matching exact minimalist reference */}
+          {/* Combined Team Total Table with item-wise price & GST breakdown */}
           <div>
             <div className="no-print mb-3 flex flex-wrap items-baseline justify-between gap-2">
               <h2 className="font-display text-xl font-semibold text-espresso">
-                Total Count by Item
+                Total Count & Estimated Price by Item
               </h2>
               <span className="text-xs text-umber tabular-nums">
                 {combined.rows.length}{' '}
@@ -213,43 +267,102 @@ export function TeamOrdersView({
               </span>
             </div>
 
-            <div className="print-only-sheet rounded-lg border border-neutral-200 bg-white px-6 py-6 sm:px-8 sm:py-8">
+            <div className="print-only-sheet rounded-lg border border-neutral-200 bg-white px-4 py-5 sm:px-8 sm:py-7">
               <div className="mb-5 hidden print:block">
                 <p className="text-lg font-semibold text-neutral-900">
-                  Dravidam Team Party — Total Count by Item ({combined.orderCount}{' '}
+                  Dravidam Team Party — Total Count & Estimated Price ({combined.orderCount}{' '}
                   {combined.orderCount === 1 ? 'person' : 'people'})
                 </p>
               </div>
-              <table className="w-full border-collapse font-sans text-[15px] text-neutral-800">
+              <table className="w-full border-collapse font-sans text-sm sm:text-[15px] text-neutral-800">
                 <thead>
                   <tr className="border-b border-neutral-200">
-                    <th scope="col" className="pb-3.5 text-left font-medium text-neutral-900">
+                    <th scope="col" className="pb-3 pr-2 text-left font-medium text-neutral-900">
                       Item
                     </th>
-                    <th scope="col" className="pb-3.5 text-right font-medium text-neutral-900">
-                      Count
+                    <th scope="col" className="pb-3 px-2 text-right font-medium text-neutral-900 whitespace-nowrap">
+                      Qty
+                    </th>
+                    <th scope="col" className="pb-3 px-2 text-right font-medium text-neutral-900 whitespace-nowrap">
+                      Price
+                    </th>
+                    <th scope="col" className="pb-3 pl-2 text-right font-medium text-neutral-900 whitespace-nowrap">
+                      Amount
                     </th>
                   </tr>
                 </thead>
                 <tbody>
                   {combined.rows.map((row) => (
                     <tr key={row.id} className="border-b border-neutral-200">
-                      <td className="py-3 pr-4 text-left text-neutral-800">{row.name}</td>
-                      <td className="py-3 text-right text-neutral-800 tabular-nums">{row.count}</td>
+                      <td className="py-2.5 pr-2 text-left text-neutral-800 leading-snug">
+                        {row.name}
+                      </td>
+                      <td className="py-2.5 px-2 text-right text-neutral-800 tabular-nums whitespace-nowrap">
+                        {row.count}
+                      </td>
+                      <td className="py-2.5 px-2 text-right text-neutral-600 tabular-nums whitespace-nowrap">
+                        {formatRowPrice(row)}
+                      </td>
+                      <td className="py-2.5 pl-2 text-right text-neutral-900 tabular-nums whitespace-nowrap">
+                        {formatRowAmount(row)}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
-                <tfoot>
-                  <tr>
-                    <th scope="row" className="pt-4 text-left font-bold text-neutral-950">
-                      Total
+                <tfoot className="text-sm">
+                  <tr className="border-b border-neutral-200">
+                    <th scope="row" className="py-2.5 pr-2 text-left font-medium text-neutral-700">
+                      Total Items
                     </th>
-                    <td className="pt-4 text-right font-bold text-neutral-950 tabular-nums">
+                    <td className="py-2.5 px-2 text-right font-semibold text-neutral-900 tabular-nums whitespace-nowrap">
                       {combined.totalCount}
+                    </td>
+                    <td className="py-2.5 px-2 text-right text-neutral-600 whitespace-nowrap">
+                      Subtotal
+                    </td>
+                    <td className="py-2.5 pl-2 text-right font-medium text-neutral-900 tabular-nums whitespace-nowrap">
+                      {formatMoney(combined.pricing.subtotal)}
+                    </td>
+                  </tr>
+                  <tr>
+                    <th scope="row" colSpan={3} className="pt-2.5 pb-1 pr-2 text-right font-normal text-neutral-600">
+                      SGST (2.5%)
+                    </th>
+                    <td className="pt-2.5 pb-1 pl-2 text-right text-neutral-700 tabular-nums whitespace-nowrap">
+                      {formatMoney(combined.pricing.sgst)}
+                    </td>
+                  </tr>
+                  <tr>
+                    <th scope="row" colSpan={3} className="py-1 pr-2 text-right font-normal text-neutral-600">
+                      CGST (2.5%)
+                    </th>
+                    <td className="py-1 pl-2 text-right text-neutral-700 tabular-nums whitespace-nowrap">
+                      {formatMoney(combined.pricing.cgst)}
+                    </td>
+                  </tr>
+                  <tr className="border-b border-neutral-200">
+                    <th scope="row" colSpan={3} className="pt-1 pb-2.5 pr-2 text-right font-medium text-neutral-800">
+                      Total GST (5%)
+                    </th>
+                    <td className="pt-1 pb-2.5 pl-2 text-right font-medium text-neutral-800 tabular-nums whitespace-nowrap">
+                      {formatMoney(combined.pricing.totalGst)}
+                    </td>
+                  </tr>
+                  <tr>
+                    <th scope="row" colSpan={3} className="pt-3 text-left text-[15px] font-bold text-neutral-950">
+                      Estimated Total
+                    </th>
+                    <td className="pt-3 pl-2 text-right text-[15px] font-bold text-neutral-950 tabular-nums whitespace-nowrap">
+                      {formatMoney(combined.pricing.estimatedTotal)}
                     </td>
                   </tr>
                 </tfoot>
               </table>
+              {combined.pricing.hasMrpItems && (
+                <p className="mt-3 text-xs text-neutral-500">
+                  Items marked MRP are excluded from the estimated subtotal and GST.
+                </p>
+              )}
             </div>
 
             <div className="no-print mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
@@ -332,6 +445,7 @@ export function TeamOrdersView({
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               {orders.map((order) => {
                 const rows = buildSummaryRows(order.quantities, ALL_MENU_ITEMS);
+                const pricing = calculatePriceBreakdown(rows);
                 const isOwn = Boolean(activeOrderId && order.id === activeOrderId);
                 const wasEdited = order.updatedAtMs - order.createdAtMs > 5000;
                 const displayDate = new Date(order.updatedAtMs).toLocaleString(undefined, {
@@ -343,7 +457,7 @@ export function TeamOrdersView({
                 return (
                   <article
                     key={order.id}
-                    className={`flex flex-col rounded-xl border bg-white p-5 ${
+                    className={`flex flex-col rounded-xl border bg-white p-4 sm:p-5 ${
                       isOwn ? 'border-roast/45' : 'border-border-warm'
                     }`}
                   >
@@ -357,34 +471,100 @@ export function TeamOrdersView({
                           {wasEdited ? `Edited ${displayDate}` : displayDate}
                         </p>
                       </div>
-                      <span className="shrink-0 text-sm font-bold text-espresso tabular-nums whitespace-nowrap">
-                        {order.totalCount === 1 ? '1 item' : `${order.totalCount} items`}
-                      </span>
+                      <div className="shrink-0 text-right">
+                        <p className="text-sm font-bold text-espresso tabular-nums whitespace-nowrap">
+                          {formatMoney(pricing.estimatedTotal)}
+                        </p>
+                        <p className="text-xs text-umber tabular-nums whitespace-nowrap">
+                          {order.totalCount === 1 ? '1 item' : `${order.totalCount} items`}
+                        </p>
+                      </div>
                     </div>
 
-                    <table className="mt-2 w-full flex-1 border-collapse font-sans text-sm text-neutral-800">
+                    <table className="mt-2 w-full flex-1 border-collapse font-sans text-xs sm:text-sm text-neutral-800">
+                      <thead>
+                        <tr className="border-b border-neutral-100 text-xs text-neutral-500">
+                          <th scope="col" className="py-1.5 pr-2 text-left font-medium">
+                            Item
+                          </th>
+                          <th scope="col" className="py-1.5 px-1.5 text-right font-medium whitespace-nowrap">
+                            Qty
+                          </th>
+                          <th scope="col" className="py-1.5 pl-1.5 text-right font-medium whitespace-nowrap">
+                            Amount
+                          </th>
+                        </tr>
+                      </thead>
                       <tbody>
                         {rows.map((row) => (
                           <tr key={row.id} className="border-b border-neutral-100">
-                            <td className="py-2 pr-3 text-left">{row.name}</td>
-                            <td className="py-2 text-right tabular-nums">{row.count}</td>
+                            <td className="py-2 pr-2 text-left leading-snug">
+                              <span>{row.name}</span>
+                              <span className="ml-1.5 text-[11px] text-neutral-500 tabular-nums whitespace-nowrap">
+                                ({formatRowPrice(row)})
+                              </span>
+                            </td>
+                            <td className="py-2 px-1.5 text-right tabular-nums whitespace-nowrap">
+                              {row.count}
+                            </td>
+                            <td className="py-2 pl-1.5 text-right tabular-nums whitespace-nowrap">
+                              {formatRowAmount(row)}
+                            </td>
                           </tr>
                         ))}
                       </tbody>
-                      <tfoot>
-                        <tr>
-                          <th scope="row" className="pt-2.5 text-left font-bold text-neutral-950">
-                            Total
-                          </th>
-                          <td className="pt-2.5 text-right font-bold text-neutral-950 tabular-nums">
-                            {order.totalCount}
-                          </td>
-                        </tr>
-                      </tfoot>
                     </table>
 
+                    <dl className="mt-3 space-y-1 border-t border-neutral-200 pt-2.5 text-xs text-neutral-600">
+                      <div className="flex justify-between">
+                        <dt>Subtotal</dt>
+                        <dd className="tabular-nums text-neutral-800">{formatMoney(pricing.subtotal)}</dd>
+                      </div>
+                      <div className="flex justify-between">
+                        <dt>SGST (2.5%)</dt>
+                        <dd className="tabular-nums">{formatMoney(pricing.sgst)}</dd>
+                      </div>
+                      <div className="flex justify-between">
+                        <dt>CGST (2.5%)</dt>
+                        <dd className="tabular-nums">{formatMoney(pricing.cgst)}</dd>
+                      </div>
+                      <div className="flex justify-between font-medium text-neutral-800">
+                        <dt>Total GST (5%)</dt>
+                        <dd className="tabular-nums">{formatMoney(pricing.totalGst)}</dd>
+                      </div>
+                      <div className="flex justify-between border-t border-neutral-200 pt-2 text-sm font-bold text-neutral-950">
+                        <dt>Estimated Total</dt>
+                        <dd className="tabular-nums">{formatMoney(pricing.estimatedTotal)}</dd>
+                      </div>
+                    </dl>
+                    {pricing.hasMrpItems && (
+                      <p className="mt-1.5 text-[11px] text-neutral-500">
+                        MRP items excluded from subtotal and GST.
+                      </p>
+                    )}
+
                     <div className="mt-4 flex items-center justify-end gap-2 border-t border-border-warm/80 pt-3">
-                      {!isConfirmingDelete ? (
+                      {locked ? (
+                        <>
+                          <span className="mr-auto inline-flex items-center gap-1 text-xs font-medium text-umber">
+                            <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                            Locked
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenPay({
+                                payerName: order.customerName,
+                                amount: pricing.estimatedTotal,
+                              })
+                            }
+                            className="inline-flex min-h-9 items-center gap-1.5 rounded-md bg-leaf px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-leaf-dark whitespace-nowrap"
+                          >
+                            <QrCode className="h-3.5 w-3.5" aria-hidden="true" />
+                            Pay {formatMoney(pricing.estimatedTotal)}
+                          </button>
+                        </>
+                      ) : !isConfirmingDelete ? (
                         <>
                           <button
                             type="button"
@@ -393,6 +573,19 @@ export function TeamOrdersView({
                           >
                             <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                             Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenPay({
+                                payerName: order.customerName,
+                                amount: pricing.estimatedTotal,
+                              })
+                            }
+                            className="inline-flex min-h-8 items-center gap-1 rounded-md bg-leaf-soft px-2.5 py-1 text-xs font-semibold text-leaf-dark transition-colors hover:bg-leaf/15 whitespace-nowrap"
+                          >
+                            <QrCode className="h-3.5 w-3.5" aria-hidden="true" />
+                            Pay
                           </button>
                           <button
                             type="button"

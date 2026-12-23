@@ -7,6 +7,7 @@ interface MenuItemRowProps {
   quantity: number;
   remainingSlots: number;
   isHealthy: boolean;
+  locked?: boolean;
   onChangeQuantity: (itemId: string, nextQty: number) => void;
 }
 
@@ -15,6 +16,7 @@ export function MenuItemRow({
   quantity,
   remainingSlots,
   isHealthy,
+  locked = false,
   onChangeQuantity,
 }: MenuItemRowProps) {
   const isSelected = quantity > 0;
@@ -46,11 +48,18 @@ export function MenuItemRow({
         <p className="text-[15px] font-medium leading-snug text-espresso">
           {item.name}
         </p>
-        <p className="mt-0.5 text-sm text-umber tabular-nums">
-          {formatCurrency(item.price)}
-        </p>
+        {!locked && (
+          <p className="mt-0.5 text-sm text-umber tabular-nums">
+            {item.priceLabel ?? formatCurrency(item.price)}
+          </p>
+        )}
       </div>
 
+      {locked ? (
+        <p className="shrink-0 text-sm font-semibold text-espresso tabular-nums whitespace-nowrap">
+          {item.priceLabel ?? formatCurrency(item.price)}
+        </p>
+      ) : (
       <div
         className="flex shrink-0 items-center"
         role="group"
@@ -94,6 +103,7 @@ export function MenuItemRow({
           <Plus className="h-4 w-4" aria-hidden="true" />
         </button>
       </div>
+      )}
     </div>
   );
 }

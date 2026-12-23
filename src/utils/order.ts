@@ -6,6 +6,18 @@ export interface SummaryRow {
   id: string;
   name: string;
   count: number;
+  unitPrice: number;
+  priceLabel?: string;
+  lineTotal: number;
+}
+
+export interface PriceBreakdown {
+  subtotal: number;
+  sgst: number;
+  cgst: number;
+  totalGst: number;
+  estimatedTotal: number;
+  hasMrpItems: boolean;
 }
 
 export interface PersistedOrderState {
@@ -25,6 +37,14 @@ export const STORAGE_KEY = 'dravidam_team_party_order_v1';
 export const MAX_ITEM_QTY = 99;
 export const MAX_ORDER_TOTAL_COUNT = 4;
 export const CUSTOMER_NAME_MAX_LENGTH = 80;
+export const SGST_RATE = 0.025;
+export const CGST_RATE = 0.025;
+export { GST_RATE };
+
+export function roundCurrency(amount: number): number {
+  if (!Number.isFinite(amount)) return 0;
+  return Math.round((amount + Number.EPSILON) * 100) / 100;
+}
 
 export function clampCustomerName(name: string): string {
   return name.trim().slice(0, CUSTOMER_NAME_MAX_LENGTH);
@@ -66,17 +86,48 @@ export function calculateTotalCount(quantities: OrderQuantities): number {
 }
 
 export function calculateSubtotal(quantities: OrderQuantities, items: MenuItem[]): number {
-  return items.reduce((sum, item) => {
-    const qty = sanitizeQuantity(quantities[item.id] ?? 0);
-    return sum + qty * item.price;
-  }, 0);
+  return roundCurrency(
+    items.reduce((sum, item) => {
+      if (item.priceLabel) return sum;
+      const qty = sanitizeQuantity(quantities[item.id] ?? 0);
+      return sum + qty * item.price;
+    }, 0)
+  );
 }
 
 export function calculateGst(subtotal: number, rate: number = GST_RATE): number {
   if (!Number.isFinite(subtotal) || subtotal <= 0) {
     return 0;
   }
-  return Math.round(subtotal * rate * 100) / 100;
+  return roundCurrency(subtotal * rate);
+}
+
+export function calculatePriceBreakdown(rows: SummaryRow[]): PriceBreakdown {
+  let subtotal = 0;
+  let hasMrpItems = false;
+
+  for (const row of rows) {
+    if (row.priceLabel) {
+      hasMrpItems = true;
+      continue;
+    }
+    subtotal += row.lineTotal;
+  }
+
+  subtotal = roundCurrency(subtotal);
+  const sgst = roundCurrency(subtotal * SGST_RATE);
+  const cgst = roundCurrency(subtotal * CGST_RATE);
+  const totalGst = roundCurrency(sgst + cgst);
+  const estimatedTotal = roundCurrency(subtotal + totalGst);
+
+  return {
+    subtotal,
+    sgst,
+    cgst,
+    totalGst,
+    estimatedTotal,
+    hasMrpItems,
+  };
 }
 
 export function buildSummaryRows(quantities: OrderQuantities, items: MenuItem[]): SummaryRow[] {
@@ -84,7 +135,15 @@ export function buildSummaryRows(quantities: OrderQuantities, items: MenuItem[])
   for (const item of items) {
     const count = sanitizeQuantity(quantities[item.id] ?? 0);
     if (count > 0) {
-      rows.push({ id: item.id, name: item.name, count });
+      const unitPrice = item.priceLabel ? 0 : item.price;
+      rows.push({
+        id: item.id,
+        name: item.name,
+        count,
+        unitPrice,
+        priceLabel: item.priceLabel,
+        lineTotal: roundCurrency(count * unitPrice),
+      });
     }
   }
   return rows;
@@ -99,6 +158,7 @@ export interface AggregatedTeamSummary {
   rows: SummaryRow[];
   totalCount: number;
   orderCount: number;
+  pricing: PriceBreakdown;
 }
 
 export function aggregateTeamOrders(
@@ -120,7 +180,15 @@ export function aggregateTeamOrders(
   for (const item of items) {
     const count = combined[item.id] ?? 0;
     if (count > 0) {
-      rows.push({ id: item.id, name: item.name, count });
+      const unitPrice = item.priceLabel ? 0 : item.price;
+      rows.push({
+        id: item.id,
+        name: item.name,
+        count,
+        unitPrice,
+        priceLabel: item.priceLabel,
+        lineTotal: roundCurrency(count * unitPrice),
+      });
       totalCount += count;
     }
   }
@@ -128,6 +196,7 @@ export function aggregateTeamOrders(
     rows,
     totalCount,
     orderCount: orders.length,
+    pricing: calculatePriceBreakdown(rows),
   };
 }
 
@@ -142,11 +211,32 @@ export function validateOrder(customerName: string, totalCount: number): OrderVa
   };
 }
 
+export function formatCurrency(amount: number): string {
+  return `₹${amount.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+}
+
+export function formatMoney(amount: number): string {
+  return `₹${roundCurrency(amount).toLocaleString('en-IN', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+export function formatRowPrice(row: SummaryRow): string {
+  return row.priceLabel ?? formatCurrency(row.unitPrice);
+}
+
+export function formatRowAmount(row: SummaryRow): string {
+  return row.priceLabel ?? formatMoney(row.lineTotal);
+}
+
 export function formatSummaryAsText(
   customerName: string,
   rows: SummaryRow[],
-  totalCount: number
+  totalCount: number,
+  pricing?: PriceBreakdown
 ): string {
+  const breakdown = pricing ?? calculatePriceBreakdown(rows);
   const lines: string[] = [];
   const cleanName = customerName.trim();
   if (cleanName) {
@@ -156,14 +246,25 @@ export function formatSummaryAsText(
   }
   lines.push('');
 
-  const itemWidth = Math.max('Item'.length, 'Total'.length, ...rows.map((r) => r.name.length));
-  lines.push(`${'Item'.padEnd(itemWidth)}  Count`);
-  lines.push(`${'-'.repeat(itemWidth)}  -----`);
+  const itemWidth = Math.max('Item'.length, 'Total Items'.length, ...rows.map((r) => r.name.length));
+  lines.push(`${'Item'.padEnd(itemWidth)}  Qty    Price    Amount`);
+  lines.push(`${'-'.repeat(itemWidth)}  ---  -------  --------`);
   for (const row of rows) {
-    lines.push(`${row.name.padEnd(itemWidth)}  ${String(row.count).padStart(5)}`);
+    lines.push(
+      `${row.name.padEnd(itemWidth)}  ${String(row.count).padStart(3)}  ${formatRowPrice(row).padStart(7)}  ${formatRowAmount(row).padStart(8)}`
+    );
   }
-  lines.push(`${'-'.repeat(itemWidth)}  -----`);
-  lines.push(`${'Total'.padEnd(itemWidth)}  ${String(totalCount).padStart(5)}`);
+  lines.push(`${'-'.repeat(itemWidth)}  ---  -------  --------`);
+  lines.push(`${'Total Items'.padEnd(itemWidth)}  ${String(totalCount).padStart(3)}`);
+  lines.push(`${'Subtotal'.padEnd(itemWidth)}              ${formatMoney(breakdown.subtotal).padStart(8)}`);
+  lines.push(`${'SGST (2.5%)'.padEnd(itemWidth)}              ${formatMoney(breakdown.sgst).padStart(8)}`);
+  lines.push(`${'CGST (2.5%)'.padEnd(itemWidth)}              ${formatMoney(breakdown.cgst).padStart(8)}`);
+  lines.push(`${'Total GST (5%)'.padEnd(itemWidth)}              ${formatMoney(breakdown.totalGst).padStart(8)}`);
+  lines.push(`${'Estimated Total'.padEnd(itemWidth)}              ${formatMoney(breakdown.estimatedTotal).padStart(8)}`);
+  if (breakdown.hasMrpItems) {
+    lines.push('');
+    lines.push('Note: Items marked MRP are excluded from the estimated subtotal and GST.');
+  }
   return lines.join('\n');
 }
 
@@ -175,14 +276,25 @@ export function formatIndividualBreakdownText(
   for (const order of orders) {
     const rows = buildSummaryRows(order.quantities, items);
     const total = calculateTotalCount(order.quantities);
-    lines.push(`${order.customerName.trim()} (Total: ${total})`);
+    const pricing = calculatePriceBreakdown(rows);
+    lines.push(`${order.customerName.trim()} (Items: ${total}, Est. Total: ${formatMoney(pricing.estimatedTotal)})`);
     for (const row of rows) {
-      lines.push(`  - ${row.name}: ${row.count}`);
+      lines.push(`  - ${row.name} × ${row.count} (${formatRowPrice(row)} each) = ${formatRowAmount(row)}`);
     }
+    lines.push(
+      `    Subtotal: ${formatMoney(pricing.subtotal)} | SGST (2.5%): ${formatMoney(pricing.sgst)} | CGST (2.5%): ${formatMoney(pricing.cgst)} | Total GST (5%): ${formatMoney(pricing.totalGst)} | Est. Total: ${formatMoney(pricing.estimatedTotal)}`
+    );
     lines.push('');
   }
   const combined = aggregateTeamOrders(orders, items);
-  lines.push(formatSummaryAsText(`Combined (${combined.orderCount} orders)`, combined.rows, combined.totalCount));
+  lines.push(
+    formatSummaryAsText(
+      `Combined (${combined.orderCount} orders)`,
+      combined.rows,
+      combined.totalCount,
+      combined.pricing
+    )
+  );
   return lines.join('\n');
 }
 
@@ -194,12 +306,24 @@ function escapeCsvCell(value: string | number): string {
   return str;
 }
 
-export function formatSummaryAsCsv(rows: SummaryRow[], totalCount: number): string {
-  const lines = ['Item,Count'];
+export function formatSummaryAsCsv(
+  rows: SummaryRow[],
+  totalCount: number,
+  pricing?: PriceBreakdown
+): string {
+  const breakdown = pricing ?? calculatePriceBreakdown(rows);
+  const lines = ['Item,Count,Unit Price,Amount'];
   for (const row of rows) {
-    lines.push(`${escapeCsvCell(row.name)},${row.count}`);
+    const unitCell = row.priceLabel ?? row.unitPrice.toFixed(2);
+    const amountCell = row.priceLabel ?? row.lineTotal.toFixed(2);
+    lines.push(`${escapeCsvCell(row.name)},${row.count},${escapeCsvCell(unitCell)},${escapeCsvCell(amountCell)}`);
   }
-  lines.push(`Total,${totalCount}`);
+  lines.push(`Total Items,${totalCount},,`);
+  lines.push(`Subtotal,,,${breakdown.subtotal.toFixed(2)}`);
+  lines.push(`SGST (2.5%),,,${breakdown.sgst.toFixed(2)}`);
+  lines.push(`CGST (2.5%),,,${breakdown.cgst.toFixed(2)}`);
+  lines.push(`Total GST (5%),,,${breakdown.totalGst.toFixed(2)}`);
+  lines.push(`Estimated Total,,,${breakdown.estimatedTotal.toFixed(2)}`);
   return lines.join('\r\n');
 }
 
@@ -277,8 +401,4 @@ export function nameToOrderId(name: string): string {
     .replace(/^-+|-+$/g, '')
     .slice(0, 80);
   return cleaned || `guest-${Date.now()}`;
-}
-
-export function formatCurrency(amount: number): string {
-  return `₹${amount.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 }

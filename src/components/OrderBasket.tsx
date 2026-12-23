@@ -1,5 +1,12 @@
 import { AlertCircle, Trash2 } from 'lucide-react';
-import { MAX_ORDER_TOTAL_COUNT, type SummaryRow } from '../utils/order';
+import {
+  calculatePriceBreakdown,
+  formatMoney,
+  formatRowAmount,
+  formatRowPrice,
+  MAX_ORDER_TOTAL_COUNT,
+  type SummaryRow,
+} from '../utils/order';
 
 interface OrderBasketProps {
   customerName: string;
@@ -29,6 +36,7 @@ export function OrderBasket({
   onCancelEdit,
 }: OrderBasketProps) {
   const displayName = customerName.trim();
+  const pricing = calculatePriceBreakdown(selectedRows);
 
   return (
     <aside
@@ -69,14 +77,17 @@ export function OrderBasket({
             {selectedRows.map((row) => (
               <li
                 key={row.id}
-                className="flex items-center justify-between gap-3 py-2.5 text-sm"
+                className="flex items-start justify-between gap-3 py-2.5 text-sm"
               >
-                <span className="min-w-0 flex-1 text-espresso leading-snug">
-                  {row.name}
-                </span>
-                <div className="flex shrink-0 items-center gap-2">
-                  <span className="font-semibold text-espresso tabular-nums">
-                    × {row.count}
+                <div className="min-w-0 flex-1">
+                  <p className="text-espresso leading-snug">{row.name}</p>
+                  <p className="mt-0.5 text-xs text-umber tabular-nums">
+                    {row.count} × {formatRowPrice(row)}
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <span className="font-medium text-espresso tabular-nums whitespace-nowrap">
+                    {formatRowAmount(row)}
                   </span>
                   <button
                     type="button"
@@ -92,20 +103,50 @@ export function OrderBasket({
           </ul>
         )}
 
-        <div className="border-t border-border-warm pt-3 text-sm">
+        <div className="space-y-1.5 border-t border-border-warm pt-3 text-sm">
           <div className="flex items-center justify-between text-espresso">
             <span className="font-medium">Total items</span>
             <span className="font-semibold tabular-nums">
               {totalCount} / {MAX_ORDER_TOTAL_COUNT}
             </span>
           </div>
+
+          <div className="mt-2 space-y-1 border-t border-border-warm/70 pt-2.5 text-xs text-umber">
+            <div className="flex items-center justify-between">
+              <span>Subtotal</span>
+              <span className="tabular-nums text-espresso">{formatMoney(pricing.subtotal)}</span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span>SGST (2.5%)</span>
+              <span className="tabular-nums">{formatMoney(pricing.sgst)}</span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span>CGST (2.5%)</span>
+              <span className="tabular-nums">{formatMoney(pricing.cgst)}</span>
+            </div>
+            <div className="flex items-center justify-between font-medium text-espresso/85">
+              <span>Total GST (5%)</span>
+              <span className="tabular-nums">{formatMoney(pricing.totalGst)}</span>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between border-t border-border-warm pt-2.5 text-sm font-bold text-espresso">
+            <span>Estimated Total</span>
+            <span className="tabular-nums">{formatMoney(pricing.estimatedTotal)}</span>
+          </div>
+
+          {pricing.hasMrpItems && (
+            <p className="text-[11px] leading-snug text-umber">
+              MRP items are excluded from subtotal and GST.
+            </p>
+          )}
           {totalCount === MAX_ORDER_TOTAL_COUNT && (
-            <p className="mt-1.5 text-xs text-umber">
+            <p className="pt-0.5 text-xs text-umber">
               Maximum {MAX_ORDER_TOTAL_COUNT} items per person reached.
             </p>
           )}
           {totalCount > MAX_ORDER_TOTAL_COUNT && (
-            <p className="mt-1.5 text-xs font-medium text-red-700">
+            <p className="pt-0.5 text-xs font-medium text-red-700">
               Remove {totalCount - MAX_ORDER_TOTAL_COUNT} item
               {totalCount - MAX_ORDER_TOTAL_COUNT === 1 ? '' : 's'} to stay within the limit of{' '}
               {MAX_ORDER_TOTAL_COUNT}.

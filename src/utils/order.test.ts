@@ -5,6 +5,7 @@ import {
   aggregateTeamOrders,
   buildSummaryRows,
   calculateGst,
+  calculatePriceBreakdown,
   calculateSubtotal,
   calculateTotalCount,
   clampCustomerName,
@@ -20,13 +21,16 @@ import {
   type IndividualOrderInput,
 } from './order';
 
-test('menu contains all 9 categories and 67 items with unique IDs', () => {
+test('menu contains all 9 categories and 77 items with unique IDs', () => {
   assert.equal(MENU_CATEGORIES.length, 9);
-  assert.equal(ALL_MENU_ITEMS.length, 67);
+  assert.equal(ALL_MENU_ITEMS.length, 77);
   const ids = new Set(ALL_MENU_ITEMS.map((item) => item.id));
   assert.equal(ids.size, ALL_MENU_ITEMS.length);
   for (const item of ALL_MENU_ITEMS) {
-    assert.ok(item.price > 0, `Item ${item.name} must have a positive price`);
+    assert.ok(
+      item.price > 0 || Boolean(item.priceLabel),
+      `Item ${item.name} must have a positive price or a priceLabel`
+    );
   }
 });
 
@@ -45,33 +49,84 @@ test('setItemQuantity adds, updates, caps at 99, and removes zero entries', () =
   assert.deepEqual(q, { 'jamun-kala-khattan': 2 });
 });
 
-test('summary rows match prompt example (Plain Dosa 1, Jamun Kala Khattan 1 -> Total 2)', () => {
-  const q = { 'plain-dosa': 1, 'jamun-kala-khattan': 1 };
+test('summary rows include accurate item-wise prices, SGST (2.5%), CGST (2.5%), Total GST (5%), and exports', () => {
+  const q = { 'plain-dosa': 1, 'jamun-kala-khattan': 1 }; // 175 + 135 = 310
   const rows = buildSummaryRows(q, ALL_MENU_ITEMS);
   assert.deepEqual(rows, [
-    { id: 'plain-dosa', name: 'Plain Dosa', count: 1 },
-    { id: 'jamun-kala-khattan', name: 'Jamun Kala Khattan', count: 1 },
+    {
+      id: 'plain-dosa',
+      name: 'Plain Dosa',
+      count: 1,
+      unitPrice: 175,
+      priceLabel: undefined,
+      lineTotal: 175,
+    },
+    {
+      id: 'jamun-kala-khattan',
+      name: 'Jamun Kala Khatta',
+      count: 1,
+      unitPrice: 135,
+      priceLabel: undefined,
+      lineTotal: 135,
+    },
   ]);
   const total = calculateTotalCount(q);
   assert.equal(total, 2);
 
-  // Prices are excluded from summary text and CSV
-  const text = formatSummaryAsText('Aman', rows, total);
-  assert.ok(text.includes('Plain Dosa'));
-  assert.ok(text.includes('Jamun Kala Khattan'));
-  assert.ok(text.includes('Total'));
-  assert.ok(!text.includes('160'));
-  assert.ok(!text.includes('120'));
+  const pricing = calculatePriceBreakdown(rows);
+  assert.deepEqual(pricing, {
+    subtotal: 310,
+    sgst: 7.75,
+    cgst: 7.75,
+    totalGst: 15.5,
+    estimatedTotal: 325.5,
+    hasMrpItems: false,
+  });
 
-  const csv = formatSummaryAsCsv(rows, total);
-  assert.equal(csv, 'Item,Count\r\nPlain Dosa,1\r\nJamun Kala Khattan,1\r\nTotal,2');
+  const text = formatSummaryAsText('Aman', rows, total, pricing);
+  assert.ok(text.includes('Plain Dosa'));
+  assert.ok(text.includes('Jamun Kala Khatta'));
+  assert.ok(text.includes('SGST (2.5%)'));
+  assert.ok(text.includes('CGST (2.5%)'));
+  assert.ok(text.includes('Total GST (5%)'));
+  assert.ok(text.includes('₹325.50'));
+
+  const csv = formatSummaryAsCsv(rows, total, pricing);
+  assert.equal(
+    csv,
+    [
+      'Item,Count,Unit Price,Amount',
+      'Plain Dosa,1,175.00,175.00',
+      'Jamun Kala Khatta,1,135.00,135.00',
+      'Total Items,2,,',
+      'Subtotal,,,310.00',
+      'SGST (2.5%),,,7.75',
+      'CGST (2.5%),,,7.75',
+      'Total GST (5%),,,15.50',
+      'Estimated Total,,,325.50',
+    ].join('\r\n')
+  );
 });
 
-test('subtotal and 5% GST calculation are accurate', () => {
-  const q = { 'plain-dosa': 1, 'jamun-kala-khattan': 2 }; // 160 + 240 = 400
+test('subtotal, SGST/CGST rounding, and MRP exclusion are accurate', () => {
+  const q = { 'plain-dosa': 1, 'jamun-kala-khattan': 2 }; // 175 + 270 = 445
   const subtotal = calculateSubtotal(q, ALL_MENU_ITEMS);
-  assert.equal(subtotal, 400);
-  assert.equal(calculateGst(subtotal), 20);
+  assert.equal(subtotal, 445);
+  assert.equal(calculateGst(subtotal), 22.25);
+
+  const rows = buildSummaryRows(q, ALL_MENU_ITEMS);
+  const pricing = calculatePriceBreakdown(rows);
+  // 445 * 0.025 = 11.125 -> 11.13 each -> total GST 22.26 -> total 467.26 (SGST + CGST === Total GST exactly)
+  assert.equal(pricing.sgst, 11.13);
+  assert.equal(pricing.cgst, 11.13);
+  assert.equal(pricing.totalGst, 22.26);
+  assert.equal(pricing.estimatedTotal, 467.26);
+
+  // MRP items excluded from taxable subtotal & flagged
+  const withMrp = buildSummaryRows({ 'plain-dosa': 1, 'coca-cola-can': 1 }, ALL_MENU_ITEMS);
+  const mrpPricing = calculatePriceBreakdown(withMrp);
+  assert.equal(mrpPricing.subtotal, 175);
+  assert.equal(mrpPricing.hasMrpItems, true);
 });
 
 test('validateOrder catches blank name and empty selection', () => {
@@ -107,24 +162,27 @@ test('filterMenuCategories matches item name, group label, and category id', () 
   assert.equal(none.length, 0);
 });
 
-test('aggregateTeamOrders sums multiple individual orders accurately without prices', () => {
+test('aggregateTeamOrders sums multiple individual orders with exact GST totals', () => {
   const orders: IndividualOrderInput[] = [
     { customerName: 'Aman', quantities: { 'plain-dosa': 1, 'jamun-kala-khattan': 1 } },
     { customerName: 'Priya', quantities: { 'plain-dosa': 2, 'masala-dosa': 1 } },
   ];
+  // 3 * 175 (525) + 1 * 195 (195) + 1 * 135 (135) = 855
   const combined = aggregateTeamOrders(orders, ALL_MENU_ITEMS);
   assert.equal(combined.orderCount, 2);
   assert.equal(combined.totalCount, 5);
-  assert.deepEqual(combined.rows, [
-    { id: 'plain-dosa', name: 'Plain Dosa', count: 3 },
-    { id: 'masala-dosa', name: 'Masala Dosa', count: 1 },
-    { id: 'jamun-kala-khattan', name: 'Jamun Kala Khattan', count: 1 },
-  ]);
+  assert.equal(combined.pricing.subtotal, 855);
+  assert.equal(combined.pricing.sgst, 21.38);
+  assert.equal(combined.pricing.cgst, 21.38);
+  assert.equal(combined.pricing.totalGst, 42.76);
+  assert.equal(combined.pricing.estimatedTotal, 897.76);
 
   const breakdown = formatIndividualBreakdownText(orders, ALL_MENU_ITEMS);
-  assert.ok(breakdown.includes('Aman (Total: 2)'));
-  assert.ok(breakdown.includes('Priya (Total: 3)'));
-  assert.ok(!breakdown.includes('₹'));
+  assert.ok(breakdown.includes('Aman (Items: 2, Est. Total: ₹325.50)'));
+  assert.ok(breakdown.includes('Priya (Items: 3, Est. Total: ₹572.26)'));
+  assert.ok(breakdown.includes('SGST (2.5%)'));
+  assert.ok(breakdown.includes('CGST (2.5%)'));
+  assert.ok(breakdown.includes('₹897.76'));
 });
 
 test('clampCustomerName trims and enforces 80-char maximum', () => {
@@ -172,7 +230,6 @@ test('nameToOrderId produces deterministic Firestore-safe IDs', () => {
 test('setItemQuantity enforces maximum 4 total items per order when maxTotal is set', () => {
   assert.equal(MAX_ORDER_TOTAL_COUNT, 4);
 
-  // Up to four items allowed, fifth blocked
   let q = setItemQuantity({}, 'plain-dosa', 1, MAX_ORDER_TOTAL_COUNT);
   q = setItemQuantity(q, 'masala-dosa', 1, MAX_ORDER_TOTAL_COUNT);
   q = setItemQuantity(q, 'curd-rice', 1, MAX_ORDER_TOTAL_COUNT);
@@ -181,15 +238,12 @@ test('setItemQuantity enforces maximum 4 total items per order when maxTotal is 
   assert.equal(calculateTotalCount(q), 4);
   assert.equal('lemon-rice' in q, false);
 
-  // Increasing an existing item past total 4 is blocked
   q = setItemQuantity(q, 'plain-dosa', 2, MAX_ORDER_TOTAL_COUNT);
   assert.equal(q['plain-dosa'], 1);
 
-  // Four of the same item allowed, capped at 4
   let same = setItemQuantity({}, 'plain-dosa', 7, MAX_ORDER_TOTAL_COUNT);
   assert.deepEqual(same, { 'plain-dosa': 4 });
 
-  // Reducing lets another item be added
   same = setItemQuantity(same, 'plain-dosa', 3, MAX_ORDER_TOTAL_COUNT);
   same = setItemQuantity(same, 'curd-rice', 1, MAX_ORDER_TOTAL_COUNT);
   assert.deepEqual(same, { 'plain-dosa': 3, 'curd-rice': 1 });

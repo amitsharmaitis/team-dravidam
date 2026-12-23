@@ -1,9 +1,10 @@
-import { AlertCircle, Image as ImageIcon, Search, Users, X } from 'lucide-react';
+import { AlertCircle, Image as ImageIcon, Lock, QrCode, Search, Users, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { MenuCategorySection } from './components/MenuCategorySection';
 import { MenuPhotoModal } from './components/MenuPhotoModal';
 import { OrderBasket } from './components/OrderBasket';
 import { OrderSummary } from './components/OrderSummary';
+import { PaymentModal, type PaymentModalContext } from './components/PaymentModal';
 import { StickyHeader, type AppView } from './components/StickyHeader';
 import { TeamOrdersView } from './components/TeamOrdersView';
 import { ALL_MENU_ITEMS, MENU_CATEGORIES } from './data/menu';
@@ -11,17 +12,20 @@ import {
   deleteTeamOrder,
   fetchTeamOrdersFromServer,
   MAX_ORDER_TOTAL_COUNT,
+  ORDERS_LOCKED,
   saveOrderByName,
   subscribeToTeamOrders,
   type StoredTeamOrder,
 } from './services/orders';
 import {
   buildSummaryRows,
+  calculatePriceBreakdown,
   calculateTotalCount,
   clampCustomerName,
   createEmptyOrderState,
   CUSTOMER_NAME_MAX_LENGTH,
   filterMenuCategories,
+  formatMoney,
   nameToOrderId,
   parseStoredOrder,
   setItemQuantity,
@@ -71,11 +75,13 @@ export default function App() {
   const [draft, setDraft] = useState<PersistedOrderState>(loadInitialState);
   const [activeOrderId, setActiveOrderId] = useState<string | null>(loadInitialActiveOrderId);
   const [editingOrderId, setEditingOrderId] = useState<string | null>(null);
-  const [activeView, setActiveView] = useState<AppView>('order');
+  const [activeView, setActiveView] = useState<AppView>(ORDERS_LOCKED ? 'team' : 'order');
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState<string>('all');
   const [attemptedSubmit, setAttemptedSubmit] = useState(false);
   const [menuPhotoOpen, setMenuPhotoOpen] = useState(false);
+  const [paymentOpen, setPaymentOpen] = useState(false);
+  const [paymentContext, setPaymentContext] = useState<PaymentModalContext | null>(null);
   const [isEditing, setIsEditing] = useState(false);
   const nameInputRef = useRef<HTMLInputElement>(null);
   const savedOwnDraftRef = useRef<PersistedOrderState | null>(null);
@@ -156,6 +162,10 @@ export default function App() {
     () => buildSummaryRows(draft.quantities, ALL_MENU_ITEMS),
     [draft.quantities]
   );
+  const draftPricing = useMemo(
+    () => calculatePriceBreakdown(selectedRows),
+    [selectedRows]
+  );
   const myOrderRows = useMemo(
     () => (myOrder ? buildSummaryRows(myOrder.quantities, ALL_MENU_ITEMS) : []),
     [myOrder]
@@ -195,6 +205,7 @@ export default function App() {
   };
 
   const handleNameChange = (value: string) => {
+    if (ORDERS_LOCKED) return;
     setDraft((prev) => ({
       ...prev,
       customerName: value.slice(0, CUSTOMER_NAME_MAX_LENGTH),
@@ -202,6 +213,7 @@ export default function App() {
   };
 
   const handleQuantityChange = (itemId: string, nextQty: number) => {
+    if (ORDERS_LOCKED) return;
     setDraft((prev) => ({
       ...prev,
       quantities: setItemQuantity(prev.quantities, itemId, nextQty, MAX_ORDER_TOTAL_COUNT),
@@ -209,11 +221,13 @@ export default function App() {
   };
 
   const handleClearItems = () => {
+    if (ORDERS_LOCKED) return;
     setDraft((prev) => ({ ...prev, quantities: {} }));
     setAttemptedSubmit(false);
   };
 
   const handleStartEdit = (orderToEdit?: StoredTeamOrder) => {
+    if (ORDERS_LOCKED) return;
     const target = orderToEdit ?? myOrder;
     if (!target) return;
 
@@ -255,6 +269,7 @@ export default function App() {
   };
 
   const handleStartNewOrder = () => {
+    if (ORDERS_LOCKED) return;
     savedOwnDraftRef.current = null;
     setActiveOrderId(null);
     setEditingOrderId(null);
@@ -273,6 +288,7 @@ export default function App() {
   };
 
   const handleDeleteOrder = async (orderId: string) => {
+    if (ORDERS_LOCKED) return;
     await deleteTeamOrder(orderId);
     // Remove locally immediately and confirm fresh list from server
     setTeamOrders((prev) => prev.filter((o) => o.id !== orderId));
@@ -303,6 +319,7 @@ export default function App() {
   };
 
   const handleSubmit = async () => {
+    if (ORDERS_LOCKED) return;
     setAttemptedSubmit(true);
     if (!validation.valid) {
       if (validation.nameError && nameInputRef.current) {
@@ -363,29 +380,39 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const showSummary = Boolean(myOrder && !isEditing);
+  const openPayModal = (context: PaymentModalContext | null = null) => {
+    setPaymentContext(context);
+    setPaymentOpen(true);
+  };
+
+  const showSummary = Boolean(myOrder && (!isEditing || ORDERS_LOCKED));
 
   return (
     <div className="min-h-screen bg-cream text-espresso flex flex-col">
       <StickyHeader
         customerName={
-          editingOtherOrder
-            ? savedOwnDraftRef.current?.customerName ?? ''
-            : showSummary && myOrder
-              ? myOrder.customerName
-              : draft.customerName
+          ORDERS_LOCKED && !myOrder
+            ? ''
+            : editingOtherOrder
+              ? savedOwnDraftRef.current?.customerName ?? ''
+              : showSummary && myOrder
+                ? myOrder.customerName
+                : draft.customerName
         }
         totalCount={
-          editingOtherOrder
-            ? calculateTotalCount(savedOwnDraftRef.current?.quantities ?? {})
-            : showSummary && myOrder
-              ? myOrder.totalCount
-              : totalCount
+          ORDERS_LOCKED && !myOrder
+            ? 0
+            : editingOtherOrder
+              ? calculateTotalCount(savedOwnDraftRef.current?.quantities ?? {})
+              : showSummary && myOrder
+                ? myOrder.totalCount
+                : totalCount
         }
         activeView={activeView}
         teamOrdersCount={teamOrders.length}
         hasExistingOrder={Boolean(myOrder)}
-        isEditing={isEditing}
+        isEditing={ORDERS_LOCKED ? false : isEditing}
+        locked={ORDERS_LOCKED}
         onSelectView={(view) => {
           if (editingOtherOrder && view === 'team') {
             handleCancelEdit();
@@ -395,6 +422,21 @@ export default function App() {
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
         onEditClick={() => handleStartEdit()}
+        onOpenPay={() =>
+          openPayModal(
+            myOrder
+              ? {
+                  payerName: myOrder.customerName,
+                  amount: calculatePriceBreakdown(myOrderRows).estimatedTotal,
+                }
+              : !ORDERS_LOCKED && totalCount > 0
+                ? {
+                    payerName: draft.customerName,
+                    amount: draftPricing.estimatedTotal,
+                  }
+                : null
+          )
+        }
       />
 
       <main className="flex-1">
@@ -404,12 +446,14 @@ export default function App() {
             errorMessage={teamError}
             orders={teamOrders}
             activeOrderId={activeOrderId}
+            locked={ORDERS_LOCKED}
             onBackToMenu={() => {
               setActiveView('order');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
             onEditOrder={(order) => handleStartEdit(order)}
             onDeleteStoredOrder={handleDeleteOrder}
+            onOpenPay={openPayModal}
           />
         ) : showSummary && myOrder ? (
           <OrderSummary
@@ -421,12 +465,14 @@ export default function App() {
             saveState={saveState}
             saveError={saveError}
             teamOrdersCount={teamOrders.length}
+            locked={ORDERS_LOCKED}
             onEditOrder={() => handleStartEdit()}
             onViewTeamOrders={handleViewTeamOrders}
             onStartNewOrder={handleStartNewOrder}
+            onOpenPay={openPayModal}
           />
         ) : (
-          <div className="mx-auto max-w-6xl px-4 pb-24 pt-7 sm:px-6 sm:pt-10 lg:px-8 lg:pb-16">
+          <div className={`mx-auto max-w-6xl px-4 pt-7 sm:px-6 sm:pt-10 lg:px-8 lg:pb-16 ${ORDERS_LOCKED ? 'pb-12' : 'pb-24'}`}>
             {/* Hero Intro & Name Field */}
             <section className="border-b border-border-warm pb-7">
               <div className="flex flex-col gap-5 md:flex-row md:items-end md:justify-between">
@@ -435,22 +481,44 @@ export default function App() {
                     Dravidam Café · Team Party Pre-Order
                   </p>
                   <h1 className="mt-1.5 font-display text-3xl font-semibold tracking-tight text-espresso sm:text-4xl text-balance">
-                    {editingOtherOrder
-                      ? `Edit ${draft.customerName.trim() || 'teammate'}’s order`
-                      : isEditing
-                        ? 'Edit your team order'
-                        : 'Pick your dishes for the team order'}
+                    {ORDERS_LOCKED
+                      ? 'Menu & locked prices'
+                      : editingOtherOrder
+                        ? `Edit ${draft.customerName.trim() || 'teammate'}’s order`
+                        : isEditing
+                          ? 'Edit your team order'
+                          : 'Pick your dishes for the team order'}
                   </h1>
                   <p className="mt-2 text-[15px] leading-relaxed text-umber">
-                    {editingOtherOrder
-                      ? `Adjust quantities (up to ${MAX_ORDER_TOTAL_COUNT} items) and click Save changes to update this order.`
-                      : isEditing
-                        ? `Update the name or quantities below (max ${MAX_ORDER_TOTAL_COUNT} items) and save your changes.`
-                        : `Enter your name and pick up to ${MAX_ORDER_TOTAL_COUNT} items for the shared team list.`}
+                    {ORDERS_LOCKED
+                      ? 'Orders and prices are finalized and read-only. Browse the locked menu prices below or pay via UPI.'
+                      : editingOtherOrder
+                        ? `Adjust quantities (up to ${MAX_ORDER_TOTAL_COUNT} items) and click Save changes to update this order.`
+                        : isEditing
+                          ? `Update the name or quantities below (max ${MAX_ORDER_TOTAL_COUNT} items) and save your changes.`
+                          : `Enter your name and pick up to ${MAX_ORDER_TOTAL_COUNT} items for the shared team list.`}
                   </p>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2.5 self-start md:self-end">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openPayModal(
+                        !ORDERS_LOCKED && totalCount > 0
+                          ? {
+                              payerName: draft.customerName,
+                              amount: draftPricing.estimatedTotal,
+                            }
+                          : null
+                      )
+                    }
+                    className="inline-flex min-h-10 shrink-0 items-center gap-2 rounded-lg bg-leaf px-3.5 py-2 text-sm font-semibold text-white transition-colors hover:bg-leaf-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-leaf whitespace-nowrap"
+                  >
+                    <QrCode className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    Pay via UPI
+                  </button>
+
                   <button
                     type="button"
                     onClick={handleViewTeamOrders}
@@ -474,7 +542,20 @@ export default function App() {
                 </div>
               </div>
 
-              {saveState === 'error' && saveError && (
+              {ORDERS_LOCKED && (
+                <div
+                  role="status"
+                  className="mt-5 flex items-start gap-2.5 rounded-lg border border-roast/25 bg-parchment/75 px-4 py-3 text-sm text-espresso"
+                >
+                  <Lock className="mt-0.5 h-4 w-4 shrink-0 text-roast" aria-hidden="true" />
+                  <p>
+                    <span className="font-semibold">Orders and prices are locked.</span>{' '}
+                    Nobody can add, edit, or delete orders now.
+                  </p>
+                </div>
+              )}
+
+              {!ORDERS_LOCKED && saveState === 'error' && saveError && (
                 <div
                   role="alert"
                   className="mt-4 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
@@ -484,7 +565,8 @@ export default function App() {
                 </div>
               )}
 
-              <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-[minmax(0,22rem)_1fr] md:items-end">
+              <div className={`mt-6 grid grid-cols-1 gap-4 ${ORDERS_LOCKED ? 'md:max-w-md' : 'md:grid-cols-[minmax(0,22rem)_1fr] md:items-end'}`}>
+                {!ORDERS_LOCKED && (
                 <div>
                   <label
                     htmlFor="attendee-name"
@@ -519,6 +601,7 @@ export default function App() {
                     </p>
                   )}
                 </div>
+                )}
 
                 {/* Search dishes */}
                 <div>
@@ -594,7 +677,7 @@ export default function App() {
                     }`}
                   >
                     {category.title}
-                    {catCount > 0 && (
+                    {!ORDERS_LOCKED && catCount > 0 && (
                       <span className="ml-1.5 tabular-nums opacity-85">
                         ({catCount})
                       </span>
@@ -605,7 +688,7 @@ export default function App() {
             </nav>
 
             {/* Mobile validation alert */}
-            {(displayedNameError || displayedItemsError) && (
+            {!ORDERS_LOCKED && (displayedNameError || displayedItemsError) && (
               <div
                 role="alert"
                 className="mt-4 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 lg:hidden"
@@ -619,7 +702,7 @@ export default function App() {
             )}
 
             {/* Main Menu + Desktop Sticky Basket */}
-            <div className="mt-6 grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start">
+            <div className={`mt-6 grid grid-cols-1 gap-8 ${ORDERS_LOCKED ? '' : 'lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start'}`}>
               <div className="space-y-6">
                 {visibleCategories.length === 0 ? (
                   <div className="rounded-xl border border-border-warm bg-white px-6 py-12 text-center">
@@ -645,43 +728,47 @@ export default function App() {
                     <MenuCategorySection
                       key={category.id}
                       category={category}
-                      quantities={draft.quantities}
-                      remainingSlots={remainingSlots}
+                      quantities={ORDERS_LOCKED ? {} : draft.quantities}
+                      remainingSlots={ORDERS_LOCKED ? 0 : remainingSlots}
+                      locked={ORDERS_LOCKED}
                       onChangeQuantity={handleQuantityChange}
                     />
                   ))
                 )}
 
                 <p className="pt-2 text-xs text-umber">
-                  Submitted summaries show item counts only.
+                  Estimated totals include SGST (2.5%) and CGST (2.5%) — 5% total GST.
                 </p>
               </div>
 
-              <OrderBasket
-                customerName={draft.customerName}
-                selectedRows={selectedRows}
-                totalCount={totalCount}
-                isEditing={isEditing}
-                saving={saveState === 'saving'}
-                nameError={displayedNameError}
-                itemsError={displayedItemsError}
-                onRemoveItem={(id) => handleQuantityChange(id, 0)}
-                onClearAll={handleClearItems}
-                onSubmit={() => void handleSubmit()}
-                onCancelEdit={handleCancelEdit}
-              />
+              {!ORDERS_LOCKED && (
+                <OrderBasket
+                  customerName={draft.customerName}
+                  selectedRows={selectedRows}
+                  totalCount={totalCount}
+                  isEditing={isEditing}
+                  saving={saveState === 'saving'}
+                  nameError={displayedNameError}
+                  itemsError={displayedItemsError}
+                  onRemoveItem={(id) => handleQuantityChange(id, 0)}
+                  onClearAll={handleClearItems}
+                  onSubmit={() => void handleSubmit()}
+                  onCancelEdit={handleCancelEdit}
+                />
+              )}
             </div>
 
             {/* Compact mobile bottom submit bar */}
+            {!ORDERS_LOCKED && (
             <div className="no-print fixed inset-x-0 bottom-0 z-20 flex h-14 items-center justify-between gap-3 border-t border-border-warm bg-cream/95 px-4 backdrop-blur-sm lg:hidden">
               <div className="min-w-0">
                 <p className="text-sm font-semibold text-espresso tabular-nums whitespace-nowrap">
-                  {totalCount} / {MAX_ORDER_TOTAL_COUNT} items
+                  {totalCount} / {MAX_ORDER_TOTAL_COUNT} · {formatMoney(draftPricing.estimatedTotal)}
                 </p>
                 <p className="text-xs text-umber truncate">
                   {totalCount >= MAX_ORDER_TOTAL_COUNT
-                    ? `Limit reached (${MAX_ORDER_TOTAL_COUNT} max)`
-                    : draft.customerName.trim() || 'Enter your name'}
+                    ? 'Limit reached · incl. 5% GST'
+                    : 'Incl. 2.5% SGST + 2.5% CGST'}
                 </p>
               </div>
               <div className="flex items-center gap-2 shrink-0">
@@ -709,6 +796,7 @@ export default function App() {
                 </button>
               </div>
             </div>
+            )}
           </div>
         )}
       </main>
@@ -716,6 +804,12 @@ export default function App() {
       <MenuPhotoModal
         open={menuPhotoOpen}
         onClose={() => setMenuPhotoOpen(false)}
+      />
+
+      <PaymentModal
+        open={paymentOpen}
+        context={paymentContext}
+        onClose={() => setPaymentOpen(false)}
       />
     </div>
   );

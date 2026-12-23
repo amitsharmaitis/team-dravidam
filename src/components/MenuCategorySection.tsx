@@ -6,6 +6,7 @@ interface MenuCategorySectionProps {
   category: MenuCategory;
   quantities: OrderQuantities;
   remainingSlots: number;
+  locked?: boolean;
   onChangeQuantity: (itemId: string, nextQty: number) => void;
 }
 
@@ -32,6 +33,7 @@ export function MenuCategorySection({
   category,
   quantities,
   remainingSlots,
+  locked = false,
   onChangeQuantity,
 }: MenuCategorySectionProps) {
   const isHealthy = category.accent === 'healthy';
@@ -63,7 +65,7 @@ export function MenuCategorySection({
           {category.title}
         </h2>
         <span className="text-xs text-umber tabular-nums whitespace-nowrap shrink-0">
-          {selectedInCategory > 0
+          {!locked && selectedInCategory > 0
             ? `${selectedInCategory} selected`
             : `${category.items.length} options`}
         </span>
@@ -79,6 +81,7 @@ export function MenuCategorySection({
                 quantity={quantities[item.id] ?? 0}
                 remainingSlots={remainingSlots}
                 isHealthy={isHealthy}
+                locked={locked}
                 onChangeQuantity={onChangeQuantity}
               />
             ));
@@ -97,6 +100,7 @@ export function MenuCategorySection({
                     quantity={quantities[item.id] ?? 0}
                     remainingSlots={remainingSlots}
                     isHealthy={isHealthy}
+                    locked={locked}
                     onChangeQuantity={onChangeQuantity}
                   />
                 ))}

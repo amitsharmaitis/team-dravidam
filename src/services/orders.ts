@@ -26,6 +26,9 @@ import {
 const VALID_ITEM_IDS = new Set(ALL_MENU_ITEMS.map((item) => item.id));
 const TEAM_ORDERS_COLLECTION = 'team_orders';
 const MAX_TEAM_ORDERS_FETCH = 200;
+export const ORDERS_LOCKED = true;
+const ORDERS_LOCKED_MESSAGE =
+  'Orders and prices are locked. Nobody can edit, add, or delete orders now.';
 export { MAX_ORDER_TOTAL_COUNT };
 
 export interface StoredTeamOrder {
@@ -124,6 +127,9 @@ export async function saveOrderByName(params: {
   customerName: string;
   quantities: OrderQuantities;
 }): Promise<string> {
+  if (ORDERS_LOCKED) {
+    throw new Error(ORDERS_LOCKED_MESSAGE);
+  }
   const { cleanName, cleanQuantities, totalCount } = validatePayload(
     params.customerName,
     params.quantities
@@ -162,6 +168,9 @@ export async function saveOrderByName(params: {
 }
 
 export async function deleteTeamOrder(orderId: string): Promise<void> {
+  if (ORDERS_LOCKED) {
+    throw new Error(ORDERS_LOCKED_MESSAGE);
+  }
   const cleanId = orderId.trim();
   const targetPath = `${TEAM_ORDERS_COLLECTION}/${cleanId}`;
   const docRef = doc(db, TEAM_ORDERS_COLLECTION, cleanId);
