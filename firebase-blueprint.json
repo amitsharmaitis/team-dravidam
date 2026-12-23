@@ -1,0 +1,197 @@
+{
+  "entities": {
+    "UserTeamOrder": {
+      "title": "UserTeamOrder",
+      "description": "A single Google-authenticated team member's pre-order stored at /team_orders/{userId} so each user can submit exactly one order and edit it anytime (no email, phone, or other PII stored).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Display name entered by the team member."
+        },
+        "quantities": {
+          "type": "object",
+          "description": "Map of menu item IDs to positive integer quantities (1 to 67 entries)."
+        },
+        "totalCount": {
+          "type": "integer",
+          "description": "Sum of all item quantities in this order (1 to 200)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the user first submitted their order."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the user last edited their order."
+        }
+      },
+      "required": [
+        "ownerId",
+        "customerName",
+        "quantities",
+        "totalCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PublicTeamOrder": {
+      "title": "PublicTeamOrder",
+      "description": "Legacy unauthenticated Google-Form-style team pre-order response (now locked to organizer read/delete only).",
+      "type": "object",
+      "properties": {
+        "customerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Display name entered by the team member."
+        },
+        "quantities": {
+          "type": "object",
+          "description": "Map of menu item IDs to positive integer quantities (1 to 67 entries)."
+        },
+        "totalCount": {
+          "type": "integer",
+          "description": "Sum of all item quantities in this response (1 to 200)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the response was submitted."
+        }
+      },
+      "required": [
+        "customerName",
+        "quantities",
+        "totalCount",
+        "createdAt"
+      ]
+    },
+    "TeamOrder": {
+      "title": "TeamOrder",
+      "description": "Legacy authenticated individual pre-order record.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the user who submitted this order."
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Display name entered by the attendee."
+        },
+        "quantities": {
+          "type": "object",
+          "description": "Map of menu item IDs to positive integer quantities (1 to 67 entries)."
+        },
+        "totalCount": {
+          "type": "integer",
+          "description": "Sum of all item quantities in this individual order (1 to 2000)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the order was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the order was last updated."
+        }
+      },
+      "required": [
+        "ownerId",
+        "customerName",
+        "quantities",
+        "totalCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private owner-only profile storing a signed-in user's saved display name and last order selections so they auto-fill after signing out and back in (no email or phone stored).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Last display name saved by the user."
+        },
+        "lastQuantities": {
+          "type": "object",
+          "description": "Optional map of menu item IDs to positive integer quantities from the user's last order (0 to 67 entries)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was last saved."
+        }
+      },
+      "required": [
+        "ownerId",
+        "customerName",
+        "updatedAt"
+      ]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Read-only marker document indicating an organizer with moderation access.",
+      "type": "object",
+      "properties": {
+        "grantedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp when admin access was provisioned out-of-band."
+        }
+      },
+      "required": ["grantedAt"]
+    }
+  },
+  "firestore": {
+    "/user_profiles/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only saved name and last order items for automatic refill after signing back in."
+    },
+    "/team_orders/{userId}": {
+      "schema": { "$ref": "#/entities/UserTeamOrder" },
+      "description": "One order per verified Google user (doc ID === auth UID). Users can create once and edit their own order; team totals are publicly viewable with zero PII; any visitor can delete an individual order per user request."
+    },
+    "/public_orders/{orderId}": {
+      "schema": { "$ref": "#/entities/PublicTeamOrder" },
+      "description": "Legacy unauthenticated responses locked to organizer read/delete only."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/TeamOrder" },
+      "description": "Legacy owner/admin-scoped authenticated order records."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Admin role records managed out-of-band in the Firebase Console."
+    }
+  }
+}

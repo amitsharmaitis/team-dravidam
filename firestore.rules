@@ -1,0 +1,249 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser()
+        && (
+          request.auth.token.email == 'amanmunjalitis@gmail.com'
+          || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        );
+    }
+
+    function isValidUserTeamOrder(data, expectedOwnerId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'customerName',
+          'quantities',
+          'totalCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'customerName',
+          'quantities',
+          'totalCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerId == expectedOwnerId
+        && data.customerName is string
+        && data.customerName.size() >= 1
+        && data.customerName.size() <= 80
+        && data.quantities is map
+        && data.quantities.size() >= 1
+        && data.quantities.size() <= 67
+        && data.totalCount is int
+        && data.totalCount >= 1
+        && data.totalCount <= 200
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTeamOrder(data, expectedOwnerId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'customerName',
+          'quantities',
+          'totalCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'customerName',
+          'quantities',
+          'totalCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerId == expectedOwnerId
+        && data.customerName is string
+        && data.customerName.size() >= 1
+        && data.customerName.size() <= 80
+        && data.quantities is map
+        && data.quantities.size() >= 1
+        && data.quantities.size() <= 67
+        && data.totalCount is int
+        && data.totalCount >= 1
+        && data.totalCount <= 2000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserProfile(data, expectedOwnerId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'customerName',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'customerName',
+          'lastQuantities',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerId == expectedOwnerId
+        && data.customerName is string
+        && data.customerName.size() >= 1
+        && data.customerName.size() <= 80
+        && (!('lastQuantities' in data) || (
+          data.lastQuantities is map
+          && data.lastQuantities.size() <= 67
+        ))
+        && data.updatedAt is timestamp;
+    }
+
+    // Owner-only saved name & last dish selections for automatic refill on re-login
+    match /user_profiles/{userId} {
+      allow get: if isValidId(userId)
+        && isVerifiedUser()
+        && userId == request.auth.uid;
+
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && isValidUserProfile(incoming(), request.auth.uid)
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && existing().ownerId == request.auth.uid
+        && isValidUserProfile(incoming(), existing().ownerId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'customerName',
+          'lastQuantities',
+          'updatedAt'
+        ]);
+
+      allow delete: if isValidId(userId)
+        && isVerifiedUser()
+        && userId == request.auth.uid;
+    }
+
+    // One order per verified Google user (doc ID === auth UID); editable by owner; team totals readable by all (zero PII)
+    match /team_orders/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if true;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && isValidUserTeamOrder(incoming(), request.auth.uid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && existing().ownerId == request.auth.uid
+        && isValidUserTeamOrder(incoming(), existing().ownerId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'customerName',
+          'quantities',
+          'totalCount',
+          'updatedAt'
+        ]);
+
+      allow delete: if isValidId(userId);
+    }
+
+    // Legacy unauthenticated responses — locked to organizer read/delete only
+    match /public_orders/{orderId} {
+      allow get: if isValidId(orderId) && isAdmin();
+      allow list: if isAdmin();
+      allow create, update: if false;
+      allow delete: if isValidId(orderId) && isAdmin();
+    }
+
+    // Legacy authenticated owner/admin order records
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId)
+        && isVerifiedUser()
+        && (existing().ownerId == request.auth.uid || isAdmin());
+
+      allow list: if isVerifiedUser()
+        && (existing().ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isVerifiedUser()
+        && isValidId(orderId)
+        && isValidTeamOrder(incoming(), request.auth.uid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(orderId)
+        && isValidTeamOrder(incoming(), existing().ownerId)
+        && (existing().ownerId == request.auth.uid || isAdmin())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'customerName',
+          'quantities',
+          'totalCount',
+          'updatedAt'
+        ]);
+
+      allow delete: if isValidId(orderId)
+        && isVerifiedUser()
+        && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId)
+        && isVerifiedUser()
+        && adminId == request.auth.uid;
+      allow list, create, update, delete: if false;
+    }
+  }
+}

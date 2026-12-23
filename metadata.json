@@ -1,0 +1,6 @@
+{
+  "name": "Dravidam Team Party Pre-Order",
+  "description": "Responsive food pre-ordering form and minimalist shareable order summary table for Dravidam Café team parties.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
